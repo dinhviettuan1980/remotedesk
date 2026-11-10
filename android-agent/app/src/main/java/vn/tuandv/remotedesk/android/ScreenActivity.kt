@@ -51,7 +51,9 @@ object BirdScreen {
         this.picture = picture
         val a = activity
         if (a != null && !a.isFinishing) a.render()
-        else ctx.startActivity(Intent(ctx, ScreenActivity::class.java)
+        // Always (re)start it: singleTask brings back an activity that is still
+        // alive but was pushed behind the home screen, where it has no surface.
+        ctx.startActivity(Intent(ctx, ScreenActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
     }
 
@@ -64,7 +66,7 @@ object BirdScreen {
     /** The video surface, once the activity has one (null after `timeoutMs`). */
     fun withSurface(timeoutMs: Long, cb: (SurfaceHolder?) -> Unit) = main.post {
         val s = surface
-        if (s != null) { cb(s); return@post }
+        if (s != null && s.surface.isValid) { cb(s); return@post }
         waiting.add(cb)
         main.postDelayed({ if (waiting.remove(cb)) cb(null) }, timeoutMs)
     }

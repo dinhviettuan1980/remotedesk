@@ -104,6 +104,11 @@ class CameraClient(private val ctx: Context, private val cfg: Config) {
     private var framesSinceOpen = 0
     @Volatile private var lastFrameAt = 0L
     private var idleClose: Runnable? = null
+    // Watchdog: a camera that hangs while opening, or stops sending frames, is reopened.
+    private var openGen = 0
+    private var openStartedAt = 0L
+    private var sessionAt = 0L
+    @Volatile private var lastImageAt = 0L
 
     private var audio: Thread? = null
     @Volatile private var audioRun = false
@@ -116,6 +121,7 @@ class CameraClient(private val ctx: Context, private val cfg: Config) {
     fun start() {
         h.post { connect() }
         h.postDelayed(::statusTick, 30_000)
+        h.postDelayed(::cameraWatchdog, WATCHDOG_MS)
     }
 
     fun stop() = h.post {
@@ -248,6 +254,9 @@ class CameraClient(private val ctx: Context, private val cfg: Config) {
             "focus" -> focus()
             "restart" -> {
                 Log.i(TAG, "restart asked by the server")
+                // Forget an open that never answered, or updateCamera() would wait on it forever.
+                opening = false
+                openGen++
                 closeCamera()
                 if (audioOn) { stopAudio(); startAudio() }
                 updateCamera()
@@ -405,12 +414,15 @@ class CameraClient(private val ctx: Context, private val cfg: Config) {
             return
         }
         opening = true
+        openStartedAt = SystemClock.elapsedRealtime()
+        val myOpen = ++openGen
         openFacing = facing
         framesSinceOpen = 0
         try {
             manager().openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(d: CameraDevice) {
                     h.post {
+                        if (myOpen != openGen) { d.close(); return@post }
                         opening = false
                         if (!wanted() || stopped) { d.close(); return@post }
                         device = d
@@ -420,6 +432,7 @@ class CameraClient(private val ctx: Context, private val cfg: Config) {
 
                 override fun onDisconnected(d: CameraDevice) {
                     h.post {
+                        if (myOpen != openGen) { d.close(); return@post }
                         d.close()
                         if (device === d) device = null
                         opening = false
@@ -429,6 +442,7 @@ class CameraClient(private val ctx: Context, private val cfg: Config) {
 
                 override fun onError(d: CameraDevice, error: Int) {
                     h.post {
+                        if (myOpen != openGen) { d.close(); return@post }
                         d.close()
                         if (device === d) device = null
                         opening = false
@@ -472,6 +486,7 @@ class CameraClient(private val ctx: Context, private val cfg: Config) {
                     h.post {
                         if (device !== d) { s.close(); return@post }
                         session = s
+                        sessionAt = SystemClock.elapsedRealtime()
                         applyRequest()
                         if (cameraErr != null) {
                             cameraErr = null
@@ -530,6 +545,25 @@ class CameraClient(private val ctx: Context, private val cfg: Config) {
         }
     }
 
+    /** On [h], every [WATCHDOG_MS]: reopen a camera that hung while opening or stopped sending frames. */
+    private fun cameraWatchdog() {
+        if (stopped) return
+        h.postDelayed(::cameraWatchdog, WATCHDOG_MS)
+        if (!wanted()) return
+        val now = SystemClock.elapsedRealtime()
+        if ((opening || (device != null && session == null)) && now - openStartedAt > STUCK_MS) {
+            Log.w(TAG, "camera hung while opening, retrying")
+            opening = false
+            openGen++
+            closeCamera()
+            cameraFailed("Camera bị treo khi mở, đang mở lại")
+        } else if (session != null && now - maxOf(sessionAt, lastImageAt) > STUCK_MS) {
+            Log.w(TAG, "camera stopped sending frames, reopening")
+            closeCamera()
+            cameraFailed("Camera ngừng gửi hình, đang mở lại")
+        }
+    }
+
     private fun closeCamera() {
         try { session?.close() } catch (_: Exception) {}
         try { device?.close() } catch (_: Exception) {}
@@ -558,6 +592,7 @@ class CameraClient(private val ctx: Context, private val cfg: Config) {
         val img = try { r.acquireLatestImage() } catch (e: Exception) { null } ?: return
         try {
             framesSinceOpen++
+            lastImageAt = SystemClock.elapsedRealtime()
             val now = SystemClock.elapsedRealtime()
             val pendingShots = synchronized(shots) { if (shots.isEmpty()) null else ArrayList(shots) }
             // Let exposure settle before answering a shot from a cold camera.
@@ -701,6 +736,8 @@ class CameraClient(private val ctx: Context, private val cfg: Config) {
 
     companion object {
         private const val TAG = "BirdCam"
+        private const val WATCHDOG_MS = 5_000L
+        private const val STUCK_MS = 15_000L
         private const val FRAME_VIDEO: Byte = 1
         private const val FRAME_AUDIO: Byte = 2
         private const val FRAME_SHOT: Byte = 3

@@ -231,8 +231,15 @@ class SpeakerClient(private val ctx: Context, private val cfg: Config) {
         val mp = MediaPlayer()
         player = mp
         try {
-            if (surface != null) {
+            // A surface that was released under us (screen pushed away): play the sound anyway.
+            val shown = surface != null && try {
                 mp.setDisplay(surface)
+                true
+            } catch (e: IllegalArgumentException) {
+                Log.i(TAG, "video surface released, playing sound only")
+                false
+            }
+            if (shown) {
                 mp.setScreenOnWhilePlaying(true)
                 mp.setOnVideoSizeChangedListener { _, w, hh -> BirdScreen.videoSize(w, hh) }
                 // Closed by hand: keep the sound going without a picture.
