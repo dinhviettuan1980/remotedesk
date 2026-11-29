@@ -49,7 +49,7 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         cfg.applicationNameForUserAgent = "RemoteDeskApp/0.1"
         let ucc = WKUserContentController()
         let auto = WebController.allowProgrammaticKeyboard()
-        ucc.addUserScript(WKUserScript(source: "window.rdNative = { platform: 'ios', autoKeyboard: \(auto) };",
+        ucc.addUserScript(WKUserScript(source: "window.rdNative = { platform: 'ios', autoKeyboard: \(auto), kbEvents: true };",
                                        injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // Pinch belongs to the remote screen, never to the page itself.
         ucc.addUserScript(WKUserScript(source: """
@@ -81,6 +81,22 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
             UIApplication.shared.isIdleTimerDisabled = web.url?.fragment?.hasPrefix("/d/") ?? false
         }
         web.load(URLRequest(url: startURL))
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        nc.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+    }
+
+    // Inside the app the page's visualViewport does not shrink for the
+    // keyboard (no content insets here), so tell the page how much of the
+    // view the keyboard covers; it fits the session above it.
+    @objc private func keyboardChanged(_ n: Notification) {
+        var h: CGFloat = 0
+        if n.name != UIResponder.keyboardWillHideNotification,
+           let f = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue {
+            let local = view.convert(f, from: nil)
+            h = max(0, view.bounds.maxY - local.minY)
+        }
+        web.evaluateJavaScript("window.rdKeyboardHeight = \(Int(h)); window.dispatchEvent(new Event('rdkeyboard'));", completionHandler: nil)
     }
 
     // WebKit shows the keyboard for focus() only during a tap. The page focuses

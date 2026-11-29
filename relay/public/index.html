@@ -286,6 +286,7 @@
         <button id="touch-hint-ok">Đã hiểu</button>
       </div>
       <textarea id="vkb" class="vkb" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Bàn phím"></textarea>
+      <div id="vkb-preview" class="vkb-preview" hidden></div>
     </div>
     <!-- Android phones: the system buttons and shortcuts (app.js, renderAndroid). -->
     <div id="android-nav" class="android-nav" hidden>
@@ -297,6 +298,17 @@
     </div>
     <div id="tp-cursor" class="tp-cursor" hidden></div>
     <button id="kb-offer" class="kb-offer" hidden>⌨ Gõ phím</button>
+    <!-- Mac with FileVault: restart that unlocks the disk by itself (agent 0.3.5+). -->
+    <form id="reboot-dlg" class="reboot-dlg" hidden autocomplete="off">
+      <b id="reboot-title">Khởi động lại Mac</b>
+      <p>Mac này bật FileVault. Nhập mật khẩu đăng nhập của <b id="reboot-user"></b> để máy tự mở khoá ổ đĩa khi khởi động lại, rồi tự kết nối lại sau khi đăng nhập. Mật khẩu chỉ dùng cho lần khởi động lại này, không được lưu.</p>
+      <input id="reboot-pw" type="password" placeholder="Mật khẩu Mac" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <div class="reboot-actions">
+        <button type="button" id="reboot-cancel">Huỷ</button>
+        <button type="submit" id="reboot-go">Khởi động lại</button>
+      </div>
+      <button type="button" id="reboot-plain" class="reboot-plain">Khởi động lại không có mật khẩu (máy sẽ dừng ở màn hình mở khoá FileVault)</button>
+    </form>
     <!-- Extra keys above the phone keyboard; Ctrl/Alt/⌘/Shift are sticky. -->
     <div id="keyrow" class="keyrow" hidden>
       <button data-k="Escape">Esc</button>

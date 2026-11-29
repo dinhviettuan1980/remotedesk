@@ -734,6 +734,7 @@ function onInfo(m) {
   S.agentCmds = !!m.reboot; // agent 0.3.0+
   S.agentNotify = !!m.notify;
   S.agentClipImg = !!m.clipimg;
+  S.agentAuthUser = m.authrestart || ''; // agent 0.3.5+ Mac with FileVault: user whose password unlocks it on restart
   renderAgentMenu();
   if (!Array.isArray(m.screens)) return; // older agent: one display, no choice
   const switched = S.switching != null && m.screen === S.switching;
@@ -751,6 +752,42 @@ function onInfo(m) {
   if (i < 0 && want.i < S.screens.length) i = want.i;
   if (i >= 0 && i !== S.screen) chooseScreen(i, false);
 }
+
+// Mac with FileVault (agent 0.3.5+): restart with the login password so the
+// disk unlocks by itself and the agent comes back; without it the Mac waits
+// at the FileVault screen, which from here looks like it shut down.
+const rebootDlg = $('reboot-dlg');
+function openRebootDialog() {
+  $('reboot-title').textContent = `Khởi động lại "${S.agent ? S.agent.name : 'Mac'}"`;
+  $('reboot-user').textContent = S.agentAuthUser;
+  $('reboot-pw').value = '';
+  rebootDlg.hidden = false;
+  if (document.activeElement === vkb) vkb.blur();
+  $('reboot-pw').focus();
+}
+function closeRebootDialog() {
+  $('reboot-pw').value = '';
+  rebootDlg.hidden = true;
+  stage.focus();
+}
+// Typing here is for this page only: never forward it to the remote machine.
+for (const ev of ['keydown', 'keyup', 'keypress', 'paste']) rebootDlg.addEventListener(ev, (e) => {
+  e.stopPropagation();
+  if (ev === 'keydown' && e.key === 'Escape') closeRebootDialog();
+});
+for (const ev of ['pointerdown', 'touchstart', 'mousedown', 'wheel']) rebootDlg.addEventListener(ev, (e) => e.stopPropagation());
+rebootDlg.onsubmit = (e) => {
+  e.preventDefault();
+  const pw = $('reboot-pw').value;
+  if (!pw) { $('reboot-pw').focus(); return; }
+  closeRebootDialog();
+  if (S) sendNow({ t: 'reboot', pw });
+};
+$('reboot-cancel').onclick = closeRebootDialog;
+$('reboot-plain').onclick = () => {
+  closeRebootDialog();
+  if (S && confirm('Khởi động lại không có mật khẩu? Mac bật FileVault sẽ dừng ở màn hình mở khoá cho tới khi có người nhập mật khẩu tại máy.')) sendNow({ t: 'reboot' });
+};
 
 // "Phím…" entries that only agent 0.3.0+ understands.
 function renderAgentMenu() {
@@ -1073,6 +1110,7 @@ canvas.addEventListener('pointerdown', (e) => {
   pendingMove = norm(e);
   S.clickAt = pendingMove; // until the agent reports a caret there
   S.editAt = null;
+  S.tapAt = null; // a mouse click: trust the agent's caret
   flushMove();
   send({ t: 'md', b: e.button });
 });
@@ -1109,7 +1147,10 @@ stage.addEventListener('wheel', (e) => {
 //  touchpad (default): the screen works like a laptop touchpad. Drag = move the
 //    pointer (faster swipes go further), tap = click, double tap = double click,
 //    two-finger tap or long press = right click, long press then drag = drag.
-//  direct: tap where you want to click, drag = mouse drag, long press = right click.
+//  direct (default on phones): like view-only plus clicks. Drag = pan the
+//    zoomed view, tap = click where you tap, long press = right click, long
+//    press then drag = mouse drag (select text, move windows). No switching
+//    to view-only just to move around.
 // Both: two-finger drag = scroll, pinch = zoom and pan the view. View-only:
 // drag pans the view, pinch zooms.
 
@@ -1122,7 +1163,8 @@ let touch = null;
 
 // Android phones are driven by touch where you touch, like holding them.
 const isAndroid = () => !!(S && S.agent && S.agent.os === 'android');
-const isTrackpad = () => !isAndroid() && prefs.get('touch', 'trackpad') === 'trackpad';
+const TOUCH_DEFAULT = IS_PHONE ? 'direct' : 'trackpad';
+const isTrackpad = () => !isAndroid() && prefs.get('touch', TOUCH_DEFAULT) === 'trackpad';
 const pt = (t) => ({ clientX: t.clientX, clientY: t.clientY });
 
 function sendMoveTo(t) {
@@ -1242,8 +1284,7 @@ stage.addEventListener('touchstart', (e) => {
         send({ t: 'md', b: 0 });
         return;
       }
-      clickAt(touch.start, 2);
-      touch.mode = 'done';
+      touch.mode = 'hold'; // direct: right click on release, mouse drag on move
     }, 500),
   };
 }, { passive: false });
@@ -1256,7 +1297,7 @@ stage.addEventListener('touchmove', (e) => {
       const c = touchCenter(e.touches);
       const moved = Math.hypot(c.clientX - touch.c0.clientX, c.clientY - touch.c0.clientY);
       const spread = Math.abs(touchDist(e.touches) - touch.d0);
-      if (spread > 30 || (!S.control && (spread > 4 || moved > 4))) touch.mode = 'pinch';
+      if (spread > 24 || (!S.control && (spread > 4 || moved > 4))) touch.mode = 'pinch';
       else if (moved > 12) touch.mode = 'scroll';
     }
     if (touch.mode === 'pinch') doPinch(e.touches);
@@ -1284,8 +1325,11 @@ stage.addEventListener('touchmove', (e) => {
     if (touch.mode === 'move' || touch.mode === 'drag') moveTrackpad(dx, dy, dt);
     return;
   }
-  if (touch.mode === 'pending' && far) {
-    clearTimeout(touch.timer);
+  // Direct: a drag pans the view; a drag after a long press drags the mouse.
+  // Android: a swipe is a swipe on the phone, as before.
+  if (touch.mode === 'pending' && far) { clearTimeout(touch.timer); touch.mode = isAndroid() ? 'hold' : 'pan'; }
+  if (touch.mode === 'pan') { stage.scrollLeft -= dx; stage.scrollTop -= dy; return; }
+  if (touch.mode === 'hold' && far) {
     touch.mode = 'drag';
     sendMoveTo(touch.start);
     send({ t: 'md', b: 0 });
@@ -1316,7 +1360,8 @@ stage.addEventListener('touchend', (e) => {
     if (!S.control) nudgeMode();
     else if (isTrackpad()) { clickCursor(0); S.editAt = { ...S.tp }; }
     else { clickAt(touch.start, 0); S.editAt = norm(touch.start); }
-  } else if (touch.mode === 'hold') clickCursor(2);
+    if (S.control) { S.tapAt = { ...S.editAt }; S.caretOk = null; setPreview(''); } // another field: a new line
+  } else if (touch.mode === 'hold') { if (isTrackpad()) clickCursor(2); else clickAt(touch.start, 2); }
   else if (touch.mode === 'drag') { flushMove(); send({ t: 'mu', b: 0 }); }
   else if (touch.mode === 'pinch') endPinch();
   touch = null;
@@ -1352,7 +1397,7 @@ for (const b of $('android-nav').querySelectorAll('button')) {
 // One-time help for the touch gestures (also ⋯ → ❔).
 const HINTS = {
   trackpad: 'Kéo 1 ngón: di chuột\nChạm: click · Chạm 2 lần: double-click\nChạm 2 ngón hoặc giữ: click phải\nGiữ rồi kéo: kéo thả\n2 ngón kéo: cuộn\nChụm / mở 2 ngón: zoom',
-  direct: 'Chạm: click tại chỗ chạm\nGiữ: click phải · Kéo: kéo thả\n2 ngón kéo: cuộn\nChụm / mở 2 ngón: zoom\nBấm nút nhỏ dễ hơn với Touchpad (⋯ → ☝).',
+  direct: 'Kéo 1 ngón: di chuyển màn hình\nChạm: click tại chỗ chạm (ô chữ → bàn phím)\nGiữ: click phải · Giữ rồi kéo: kéo thả / bôi đen\n2 ngón kéo: cuộn\nChụm / mở 2 ngón: zoom\nBấm nút nhỏ: zoom to ra, hoặc Touchpad (⋯ → ☝).',
   android: 'Chạm, giữ, vuốt như cầm điện thoại\n2 ngón kéo: cuộn\nChụm / mở 2 ngón: zoom\n◁ ○ ▢ dưới màn hình: Back, Home, ứng dụng gần đây',
 };
 
@@ -1372,7 +1417,7 @@ $('btn-help').onclick = showTouchHint;
 
 $('sel-touch').hidden = !IS_TOUCH;
 $('btn-help').hidden = !IS_TOUCH;
-$('sel-touch').value = prefs.get('touch', 'trackpad');
+$('sel-touch').value = prefs.get('touch', TOUCH_DEFAULT);
 $('sel-touch').onchange = (e) => {
   prefs.set('touch', e.target.value);
   placeCursor();
@@ -1431,22 +1476,99 @@ function typeText(text) {
   if (pending) pasteText(pending);
 }
 
+// The phone keyboard types into a real (hidden) textarea and every change is
+// mirrored to the remote as Backspaces + new text. The keyboard must see what
+// was typed: Vietnamese Telex/VNI turns "aa" into "â" by replacing the text
+// before the caret (or composes it as marked text), which an always-empty
+// field cancelled. Invisible padding keeps Backspace working once the field is
+// "empty": iOS sends no delete at all when there is nothing to delete.
 const vkb = $('vkb');
+const VKB_PAD = '\u200b'.repeat(8);
+let vkbPrev = VKB_PAD, vkbComposing = false;
+
+// Windows reports no usable caret, so the remote view cannot follow what is
+// typed: show the line being typed at the top of the screen instead.
+const vkbPreview = $('vkb-preview');
+let previewText = '';
+function setPreview(t) {
+  previewText = t.length > 400 ? t.slice(-400) : t;
+  const on = !!previewText && document.activeElement === vkb && isWinAgent();
+  vkbPreview.hidden = !on;
+  if (on) vkbPreview.textContent = previewText.length > 140 ? '…' + previewText.slice(-140) : previewText;
+}
+
+
+function vkbReset() {
+  vkb.value = VKB_PAD;
+  vkbPrev = VKB_PAD;
+  try { vkb.setSelectionRange(VKB_PAD.length, VKB_PAD.length); } catch (_) {}
+}
+
+// Inserted text: plain ASCII as keys (they pick up the armed Ctrl/⌘ on the
+// key row), anything else as Unicode text; agents older than 0.3.1 paste it.
+function vkbType(text) {
+  if (!text) return;
+  if (!agentTypesText()) { typeText(text); return; }
+  let run = '';
+  const flush = () => { if (run) { send({ t: 'txt', text: run }); run = ''; } };
+  for (const ch of text) {
+    const k = US_KEYS[ch];
+    if (k && ch !== '\n') { flush(); tapKey(k[0], !!k[1]); continue; }
+    if (ch === '\n') { flush(); tapKey('Enter'); continue; }
+    run += ch;
+    if (run.length >= 60) flush(); // the agent takes at most 64 per message
+  }
+  flush();
+}
+
 vkb.addEventListener('beforeinput', (e) => {
   if (!S) return;
-  e.preventDefault();
-  switch (e.inputType) {
-    case 'insertText': case 'insertReplacementText': case 'insertFromPaste':
-      typeText(e.data || (e.dataTransfer && e.dataTransfer.getData('text/plain')) || '');
-      break;
-    case 'insertLineBreak': case 'insertParagraph': tapKey('Enter'); break;
-    case 'deleteContentBackward': case 'deleteWordBackward': tapKey('Backspace'); break;
-    case 'deleteContentForward': tapKey('Delete'); break;
+  if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') {
+    e.preventDefault();
+    tapKey('Enter');
+    setPreview('');
+    if (!vkbComposing) vkbReset();
   }
 });
-// Desktop keys typed while the textarea has focus are handled by the window
-// key listeners; stop them from also producing beforeinput text.
-vkb.addEventListener('keydown', (e) => { if (e.key !== 'Unidentified' && e.key !== 'Process' && e.code) e.stopPropagation(); });
+
+vkb.addEventListener('input', () => {
+  if (!S) { vkbPrev = vkb.value; return; }
+  const a = [...vkbPrev], b = [...vkb.value];
+  let p = 0;
+  while (p < a.length && p < b.length && a[p] === b[p]) p++;
+  for (let i = p; i < a.length; i++) tapKey('Backspace'); // padding counts too: text typed before the reset
+  const ins = b.slice(p).join('').replace(/\u200b/g, '');
+  vkbType(ins);
+  const kept = [...previewText];
+  setPreview(kept.slice(0, Math.max(0, kept.length - (a.length - p))).join('') + ins);
+  vkbPrev = vkb.value;
+  if (vkbComposing) return;
+  // Refill the padding once it is used up, and keep the field short.
+  const text = vkb.value.replace(/\u200b/g, '');
+  if (!text ? vkb.value !== VKB_PAD : vkb.value.length > 200) vkbReset();
+});
+vkb.addEventListener('compositionstart', () => { vkbComposing = true; });
+vkb.addEventListener('compositionend', () => { vkbComposing = false; setTimeout(() => { if (!vkbComposing && vkb.value.length > 200) vkbReset(); }, 0); });
+// The remote caret is at the end of what was typed: keep ours there too
+// (iOS's space-bar trackpad would otherwise edit the middle of the buffer).
+document.addEventListener('selectionchange', () => {
+  if (document.activeElement !== vkb || vkbComposing) return;
+  const n = vkb.value.length;
+  if (vkb.selectionStart !== n || vkb.selectionEnd !== n) vkb.setSelectionRange(n, n);
+});
+
+// Keys that edit text go through the textarea above. Shortcuts and
+// navigation keys (an iPad's hardware keyboard) go to the window listeners.
+const VKB_NAV = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Escape', 'Tab', 'Home', 'End', 'PageUp', 'PageDown']);
+vkb.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || VKB_NAV.has(e.key) || /^F\d+$/.test(e.key)) return;
+  e.stopPropagation();
+});
+vkb.addEventListener('keypress', (e) => { if (!e.ctrlKey && !e.metaKey && !e.altKey) e.stopPropagation(); });
+vkb.addEventListener('keyup', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || VKB_NAV.has(e.key) || /^F\d+$/.test(e.key)) return;
+  if (!S || !S.pressed.has(physCode(e))) e.stopPropagation();
+});
 
 $('btn-kb').onclick = () => {
   if (!S || !S.control) { nudgeMode(); return; }
@@ -1514,31 +1636,48 @@ function fitToKeyboard() {
   const ses = $('session'), vv = window.visualViewport;
   const open = document.activeElement === vkb;
   keyrow.hidden = !open;
-  if (!open || !vv) { ses.style.top = ses.style.height = ses.style.bottom = ''; return; }
+  if (!open || !vv) { ses.style.top = ses.style.height = ses.style.bottom = ses.style.minHeight = ses.style.paddingBottom = ''; return; }
+  ses.style.minHeight = '0'; // .screen's min-height: 100% would keep it full height behind the keyboard
+  ses.style.paddingBottom = '0'; // the home-indicator inset is under the keyboard now: no gap above it
   ses.style.top = `${vv.offsetTop}px`;
-  ses.style.height = `${vv.height}px`;
+  // The iOS app reports the keyboard itself: there visualViewport keeps the full height.
+  ses.style.height = `${Math.max(120, Math.min(vv.height, innerHeight - nativeKbHeight() - vv.offsetTop))}px`;
   ses.style.bottom = 'auto';
   setTimeout(revealEdit, 60); // once the stage has its new size
 }
-vkb.addEventListener('focus', () => { $('kb-offer').hidden = true; fitToKeyboard(); });
-vkb.addEventListener('blur', () => { stopKeyRepeat(); armed.clear(); renderMods(); fitToKeyboard(); restoreKbZoom(); });
+vkb.addEventListener('focus', () => { $('kb-offer').hidden = true; vkbComposing = false; vkbReset(); setPreview(''); fitToKeyboard(); });
+vkb.addEventListener('blur', () => { setPreview(''); stopKeyRepeat(); armed.clear(); renderMods(); fitToKeyboard(); restoreKbZoom(); });
 
 // Typing on a phone: zoom to readable text and keep the field being typed in
 // (the agent's caret, else the last tap) just above the keyboard. The zoom
 // from before comes back when the keyboard closes.
 const KB_SCALE = 0.75; // CSS px per remote px: small UI text stays legible
 
+function isWinAgent() { return !!(S && S.agent && S.agent.os === 'windows'); }
+
+// That 0.75 suits a Retina Mac (2 pixels per point). A Windows screen at 100%
+// has 1 pixel per point: a moderate fixed zoom, less for high-DPI screens.
+function kbScale() {
+  if (!isWinAgent()) return KB_SCALE;
+  const d = S.screens && S.screens[S.screen];
+  const px = (d && d.w) || S.vw;
+  const dpi = px >= 3000 ? 2 : px >= 2400 ? 1.5 : 1;
+  return 1.2 / dpi;
+}
+
+
 function revealEdit() {
   if (!S || !S.vw || !S.editAt || document.activeElement !== vkb) return;
   if (!S.kbSaved) S.kbSaved = { zoom: S.zoom, left: stage.scrollLeft, top: stage.scrollTop };
   const fit = Math.min(stage.clientWidth / S.vw, stage.clientHeight / S.vh);
-  const want = Math.max(fit, KB_SCALE);
+  const want = Math.max(fit, kbScale());
   if (canvas.offsetWidth / S.vw < want * 0.98) {
     S.zoom = String(+want.toFixed(3));
     fitCanvas();
     syncZoomSelect();
   }
-  stage.scrollLeft = canvas.offsetLeft + S.editAt.x * canvas.offsetWidth - stage.clientWidth * 0.3;
+  // Text grows to the right: on Windows (no caret to follow) leave most of the view for it.
+  stage.scrollLeft = canvas.offsetLeft + S.editAt.x * canvas.offsetWidth - stage.clientWidth * (isWinAgent() ? 0.12 : 0.3);
   stage.scrollTop = canvas.offsetTop + S.editAt.y * canvas.offsetHeight - stage.clientHeight * 0.45;
   placeCursor();
 }
@@ -1559,7 +1698,19 @@ function restoreKbZoom() {
 // a tap, so the web page offers a button; the iOS app can open it directly.
 let kbOfferTimer = null;
 function onEdit(m) {
-  if (S && m.x != null) S.editAt = { x: m.x, y: m.y }; // also where desktop composition shows
+  if (S && m.x != null) { // also where desktop composition shows
+    // Chrome/Edge/Electron on Windows keep a placeholder caret (often the
+    // window's top-left): after a tap, a caret far from the tap is ignored
+    // until the next tap, so the field tapped is what the keyboard reveals.
+    const tap = S.tapAt;
+    if (m.click && tap) S.caretOk = Math.abs(m.y - tap.y) < 0.12 && Math.abs(m.x - tap.x) < 0.6;
+    // Windows: the caret reported while typing does not follow the text
+    // (Chromium's stays at the field's start or the pointer), and following
+    // it dragged the view left, away from what was typed: keep the view.
+    const winTyping = !m.click && tap && isWinAgent();
+    if ((!tap || S.caretOk) && !winTyping) S.editAt = { x: m.x, y: m.y };
+    if (winTyping) return;
+  }
   if (!IS_TOUCH || !S || !S.control) return;
   const offer = $('kb-offer');
   if (document.activeElement === vkb) { if (m.on) revealEdit(); return; }
@@ -1578,8 +1729,10 @@ function onEdit(m) {
 // The on-screen keyboard is up when the visual viewport lost a keyboard's height.
 function keyboardShown() {
   const vv = window.visualViewport;
-  return document.activeElement === vkb && !!vv && vv.height < window.innerHeight - 120;
+  return document.activeElement === vkb && (nativeKbHeight() > 100 || (!!vv && vv.height < window.innerHeight - 120));
 }
+
+function nativeKbHeight() { return (window.rdNative && window.rdNative.kbEvents && window.rdKeyboardHeight) || 0; }
 
 function showKbOffer() {
   clearTimeout(kbOfferTimer);
@@ -1589,6 +1742,7 @@ function showKbOffer() {
 
 // Blur first: focus() on an already focused field does not bring the keyboard back.
 $('kb-offer').onclick = () => { $('kb-offer').hidden = true; vkb.blur(); vkb.focus(); };
+window.addEventListener('rdkeyboard', fitToKeyboard);
 if (window.visualViewport) {
   visualViewport.addEventListener('resize', fitToKeyboard);
   visualViewport.addEventListener('scroll', fitToKeyboard);
@@ -1939,6 +2093,7 @@ $('sel-keys').onchange = (e) => {
     return;
   }
   if (v === 'reboot-machine') {
+    if (S.agentAuthUser) { openRebootDialog(); return; }
     const mac = S.agent && S.agent.os === 'darwin';
     const warn = mac ? ' Mac bật FileVault sẽ cần nhập mật khẩu tại máy sau khi khởi động.' : ' Agent chỉ chạy lại sau khi Windows đăng nhập (cần bật tự đăng nhập).';
     if (confirm(`Khởi động lại máy "${S.agent ? S.agent.name : ''}"? Ứng dụng đang mở có thể hỏi lưu.${warn}`)) sendNow({ t: 'reboot' });
