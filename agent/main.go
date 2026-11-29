@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const version = "0.3.4"
+const version = "0.3.7"
 
 func main() {
 	cfgPath := flag.String("config", "", "path to config.json (default: next to the binary, then user config dir)")
@@ -23,7 +23,15 @@ func main() {
 	importCfg := flag.String("import-config", "", "installer use: merge server+token from this JSON file into config.json and exit")
 	tokenFile := flag.String("token-file", "", "installer use: access code typed during setup (overrides the JSON's token; empty = keep the current one)")
 	checkTok := flag.String("check-token", "", "installer use: JSON file with the server; exit 0 if -token-file's code is valid, 3 if rejected, 4 if unreachable")
+	service := flag.Bool("service", false, "Windows: run as the RemoteDeskAgent service (starts the agent as SYSTEM in the console session)")
+	system := flag.Bool("system", false, "Windows: started by the service as SYSTEM (follows the lock screen / UAC desktop)")
 	flag.Parse()
+
+	if *service {
+		runService()
+		return
+	}
+	setSystemMode(*system)
 
 	if *checkTok != "" {
 		os.Exit(checkToken(*checkTok, *tokenFile))
@@ -51,8 +59,8 @@ func main() {
 		fmt.Fprintln(os.Stderr, "config:", err)
 		os.Exit(2)
 	}
-	setupLog(filepath.Dir(path), *check)
-	log.Printf("remote-agent %s starting (config %s, id %q)", version, path, cfg.ID)
+	setupLog(filepath.Dir(path), "agent.log", *check)
+	log.Printf("remote-agent %s starting (config %s, id %q, system mode %v)", version, path, cfg.ID, systemMode)
 
 	platformInit()
 
@@ -96,10 +104,10 @@ func main() {
 	}
 }
 
-// setupLog writes to agent.log next to the config (truncated when > 5 MB),
-// and to stderr when running interactively.
-func setupLog(dir string, interactive bool) {
-	p := filepath.Join(dir, "agent.log")
+// setupLog writes to dir/name (agent.log next to the config; rotated when
+// > 5 MB), and to stderr when running interactively.
+func setupLog(dir, name string, interactive bool) {
+	p := filepath.Join(dir, name)
 	if st, err := os.Stat(p); err == nil && st.Size() > 5<<20 {
 		_ = os.Rename(p, p+".1")
 	}

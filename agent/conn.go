@@ -37,10 +37,10 @@ type Agent struct {
 	sess     *Session
 	params   StreamParams
 	viewer   bool
-	approved bool   // consent.go: someone at this machine allowed the session
-	asking   bool   // consent.go: the dialog is up
-	askFrom  string // consent.go: who the relay says is joining
-	dropping bool   // video backpressure: skip frames until the next keyframe
+	approved bool      // consent.go: someone at this machine allowed the session
+	asking   bool      // consent.go: the dialog is up
+	askFrom  string    // consent.go: who the relay says is joining
+	dropping bool      // video backpressure: skip frames until the next keyframe
 	wsVideo  bool      // relay wants video (false while every viewer gets it P2P)
 	lastKf   time.Time // last ffmpeg (re)start
 	lastKey  time.Time // last keyframe out of the encoder
@@ -276,6 +276,7 @@ type inMsg struct {
 	I      int    `json:"i"`      // "screen": display index
 	Notify *bool  `json:"notify"` // "setcfg"
 	PNG    string `json:"png"`    // "clipimg": base64 PNG
+	PW     string `json:"pw"`     // "reboot" (macOS): password for a FileVault authenticated restart
 	From   string `json:"from"`   // relay → agent "watcher": who started watching
 }
 
@@ -356,6 +357,9 @@ func (a *Agent) checkEdit() {
 	a.editClick = false
 	a.editMu.Unlock()
 	edit, x, y, pos := a.input.FocusedEdit()
+	if click {
+		log.Printf("edit check after click: text field %v, caret known %v%s", edit, pos, editPathNote())
+	}
 	if !click && !(edit && pos) {
 		return // typing: only caret moves are news
 	}
@@ -423,10 +427,11 @@ func (a *Agent) handle(data []byte) {
 			a.sendJSON(map[string]any{"t": "agentcfg", "notify": a.cfg.Notify})
 		}
 	case "reboot":
-		log.Printf("machine restart requested by viewer")
+		log.Printf("machine restart requested by viewer (authenticated: %v)", m.PW != "")
 		a.sendJSON(map[string]string{"t": "notice", "msg": "Đang khởi động lại máy… Phiên sẽ tự nối lại khi máy lên và agent chạy."})
+		pw := m.PW
 		go func() {
-			if err := rebootMachine(); err != nil {
+			if err := rebootMachine(pw); err != nil {
 				log.Printf("reboot: %v", err)
 				a.sendJSON(map[string]string{"t": "notice", "msg": "Không khởi động lại được: " + err.Error()})
 			}
@@ -570,7 +575,7 @@ func (a *Agent) restart(sp StreamParams) {
 	// Displays and audio go out now, not only once capture works: a display
 	// that cannot be captured must not hide the way to pick another one.
 	info := map[string]any{"t": "info", "os": runtime.GOOS, "screens": screenInfos(displays), "screen": idx, "audio": audioAvailable(a.ff),
-		"notify": a.cfg.Notify, "reboot": true, "clipimg": true}
+		"notify": a.cfg.Notify, "reboot": true, "clipimg": true, "authrestart": cachedAuthRestartUser()}
 	a.sendJSON(info)
 	s := startSession(a.ff, a.cfg, sp, a.sendFrame,
 		func(p pipeline) {
@@ -841,4 +846,15 @@ func (a *Agent) setClipImage(b64 string) {
 		return
 	}
 	c.lastSeq = clipboardSeq()
+}
+
+// cachedAuthRestartUser: authRestartUser runs fdesetup; ask once per process.
+var (
+	authRestartOnce sync.Once
+	authRestartName string
+)
+
+func cachedAuthRestartUser() string {
+	authRestartOnce.Do(func() { authRestartName = authRestartUser() })
+	return authRestartName
 }

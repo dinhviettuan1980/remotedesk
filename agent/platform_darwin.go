@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"encoding/xml"
 	"errors"
 	"log"
 	"os"
 	"os/exec"
+	"os/user"
 	"regexp"
 	"strconv"
 	"strings"
@@ -119,15 +121,99 @@ func notifyUser(msg string) {
 	_ = exec.Command("osascript", "-e", `display notification "`+q+`" with title "RemoteDesk"`).Run()
 }
 
-// rebootMachine asks macOS to restart like the Apple menu does (apps may ask
-// to save; the first time macOS asks to allow controlling System Events).
-func rebootMachine() error {
-	out, err := exec.Command("osascript", "-e", `tell application "System Events" to restart`).CombinedOutput()
+// rebootMachine restarts the Mac.
+//
+// Without a password it asks macOS to restart like the Apple menu does (apps
+// may ask to save; the first time macOS asks to allow controlling System
+// Events). With FileVault on, the Mac then waits at the disk unlock screen
+// and the agent cannot run, which from a phone looks like it shut down.
+//
+// With the signed-in user's password it does an authenticated restart
+// (fdesetup authrestart): FileVault unlocks itself once, the Mac boots to the
+// login window and the agent (LaunchAgent) comes back after login.
+func rebootMachine(pw string) error {
+	if pw == "" {
+		out, err := exec.Command("osascript", "-e", `tell application "System Events" to restart`).CombinedOutput()
+		if err != nil {
+			return errors.New(firstLine(string(out)))
+		}
+		return nil
+	}
+	return authRestart(pw)
+}
+
+// authRestartUser: the user name to ask the password of when this Mac has
+// FileVault on and supports an authenticated restart, else "".
+func authRestartUser() string {
+	if exec.Command("/usr/bin/fdesetup", "isactive").Run() != nil {
+		return "" // FileVault off: a plain restart comes back by itself
+	}
+	out, err := exec.Command("/usr/bin/fdesetup", "supportsauthrestart").Output()
+	if err != nil || strings.TrimSpace(string(out)) != "true" {
+		return ""
+	}
+	u, err := user.Current()
 	if err != nil {
-		return errors.New(firstLine(string(out)))
+		return ""
+	}
+	return u.Username
+}
+
+// authRestart runs "fdesetup authrestart" as root via AppleScript's
+// "with administrator privileges" (user name + password, no dialog). The
+// password never appears on a command line: the AppleScript goes to osascript
+// on stdin, and fdesetup reads its plist from a 0600 file that is deleted
+// before fdesetup starts (it reads it through an open descriptor).
+func authRestart(pw string) error {
+	u, err := user.Current()
+	if err != nil {
+		return err
+	}
+	plist := `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>Username</key><string>` + xmlEscape(u.Username) +
+		`</string><key>Password</key><string>` + xmlEscape(pw) + `</string></dict></plist>`
+	f, err := os.CreateTemp("", "rd-authrestart-*.plist")
+	if err != nil {
+		return err
+	}
+	path := f.Name()
+	defer os.Remove(path)
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		return err
+	}
+	if _, err := f.WriteString(plist); err != nil {
+		f.Close()
+		return err
+	}
+	f.Close()
+	as := func(s string) string { return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"` }
+	sh := "exec 3<" + shQuote(path) + " && rm -f " + shQuote(path) + " && /usr/bin/fdesetup authrestart -inputplist <&3"
+	script := "do shell script " + as(sh) + " user name " + as(u.Username) + " password " + as(pw) + " with administrator privileges"
+	cmd := exec.Command("osascript", "-")
+	cmd.Stdin = strings.NewReader(script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := firstLine(string(out))
+		if strings.Contains(msg, "-60005") || strings.Contains(strings.ToLower(msg), "password") {
+			return errors.New("sai mật khẩu Mac")
+		}
+		if msg == "" {
+			msg = err.Error()
+		}
+		return errors.New(msg)
 	}
 	return nil
 }
+
+func xmlEscape(s string) string {
+	var b strings.Builder
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
+}
+
+func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func clipboardRead() (string, error) {
 	cmd := exec.Command("pbpaste")

@@ -3,6 +3,7 @@ package main
 /*
 #cgo LDFLAGS: -framework ApplicationServices -framework CoreGraphics -framework CoreFoundation
 #include <ApplicationServices/ApplicationServices.h>
+#include <unistd.h>
 
 static void rd_mouse(int type, double x, double y, int button, int clicks, unsigned long long flags) {
 	CGEventRef e = CGEventCreateMouseEvent(NULL, (CGEventType)type, CGPointMake(x, y), (CGMouseButton)button);
@@ -60,37 +61,113 @@ static pid_t rd_front_pid(void) {
 	return pid;
 }
 
+// Electron / Chromium apps (VS Code, Slack, Chrome…) build their
+// accessibility tree only for assistive tech: without AXManualAccessibility
+// their focused text field is invisible here, so the phone keyboard never
+// opened for them. Returns 1 when it was just switched on for this app.
+static pid_t rd_ax_manual_pid = 0;
+static int rd_enable_manual_ax(pid_t pid) {
+	if (pid <= 0 || pid == rd_ax_manual_pid) return 0;
+	rd_ax_manual_pid = pid;
+	AXUIElementRef app = AXUIElementCreateApplication(pid);
+	AXUIElementSetMessagingTimeout(app, 0.3);
+	AXError err = AXUIElementSetAttributeValue(app, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
+	CFRelease(app);
+	return err == kAXErrorSuccess;
+}
+
+static int rd_is_text_role(CFTypeRef role) {
+	return CFEqual(role, kAXTextFieldRole) || CFEqual(role, kAXTextAreaRole) ||
+		CFEqual(role, kAXComboBoxRole) || CFEqual(role, CFSTR("AXSearchField"));
+}
+
+// Web views inside Electron apps (VS Code's chat / extension panels) answer
+// "no focused element" even with AXManualAccessibility on. The check runs
+// right after a click, so the pointer is on the field just clicked: hit-test
+// the front app there and walk up a few parents to a focused text field.
+static AXUIElementRef rd_edit_under_pointer(pid_t pid) {
+	CGEventRef ev = CGEventCreate(NULL);
+	if (!ev) return NULL;
+	CGPoint loc = CGEventGetLocation(ev); // global, top-left origin like AX
+	CFRelease(ev);
+	AXUIElementRef app = AXUIElementCreateApplication(pid);
+	AXUIElementSetMessagingTimeout(app, 0.3);
+	AXUIElementRef el = NULL, found = NULL;
+	if (AXUIElementCopyElementAtPosition(app, loc.x, loc.y, &el) != kAXErrorSuccess) el = NULL;
+	CFRelease(app);
+	for (int i = 0; el && i < 6 && !found; i++) {
+		CFTypeRef role = NULL, foc = NULL;
+		int text = 0, focused = -1;
+		if (AXUIElementCopyAttributeValue(el, kAXRoleAttribute, &role) == kAXErrorSuccess && role) {
+			text = rd_is_text_role(role);
+			CFRelease(role);
+		}
+		if (AXUIElementCopyAttributeValue(el, kAXFocusedAttribute, &foc) == kAXErrorSuccess && foc) {
+			if (CFGetTypeID(foc) == CFBooleanGetTypeID()) focused = CFBooleanGetValue(foc);
+			CFRelease(foc);
+		}
+		if (text && focused != 0) { found = el; break; }
+		AXUIElementRef parent = NULL;
+		if (AXUIElementCopyAttributeValue(el, kAXParentAttribute, (CFTypeRef *)&parent) != kAXErrorSuccess) parent = NULL;
+		CFRelease(el);
+		el = parent;
+	}
+	if (!found && el) CFRelease(el);
+	return found;
+}
+
+// rd_edit_path (log only): 1 system-wide focus, 2 app focus, 3 under the pointer, 0 none.
+static int rd_edit_path = 0;
+static AXUIElementRef rd_focused_element(AXUIElementRef sys, pid_t pid) {
+	AXUIElementRef el = NULL;
+	rd_edit_path = 0;
+	// The system-wide element often answers kAXErrorCannotComplete; asking the
+	// app that owns the front window works.
+	if (AXUIElementCopyAttributeValue(sys, kAXFocusedUIElementAttribute, (CFTypeRef *)&el) == kAXErrorSuccess && el) { rd_edit_path = 1; return el; }
+	el = NULL;
+	if (pid > 0) {
+		AXUIElementRef app = AXUIElementCreateApplication(pid);
+		AXUIElementSetMessagingTimeout(app, 0.3);
+		if (AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute, (CFTypeRef *)&el) != kAXErrorSuccess) el = NULL;
+		CFRelease(app);
+		if (el) rd_edit_path = 2;
+	}
+	if (!el && pid > 0 && (el = rd_edit_under_pointer(pid))) rd_edit_path = 3;
+	return el;
+}
+
+static int rd_el_is_edit(AXUIElementRef el) {
+	int edit = 0;
+	CFTypeRef role = NULL;
+	if (AXUIElementCopyAttributeValue(el, kAXRoleAttribute, &role) == kAXErrorSuccess && role) {
+		edit = rd_is_text_role(role);
+		CFRelease(role);
+	}
+	if (!edit) { // contenteditable in web pages
+		CFTypeRef ed = NULL;
+		if (AXUIElementCopyAttributeValue(el, CFSTR("AXEditable"), &ed) == kAXErrorSuccess && ed) {
+			edit = CFGetTypeID(ed) == CFBooleanGetTypeID() && CFBooleanGetValue(ed);
+			CFRelease(ed);
+		}
+	}
+	return edit;
+}
+
 static int rd_focus_edit(double *x, double *y) {
 	AXUIElementRef sys = AXUIElementCreateSystemWide();
 	AXUIElementSetMessagingTimeout(sys, 0.3); // a hung app must not stall the agent
-	AXUIElementRef el = NULL;
 	int edit = 0;
-	// The system-wide element often answers kAXErrorCannotComplete; asking the
-	// app that owns the front window works.
-	if (AXUIElementCopyAttributeValue(sys, kAXFocusedUIElementAttribute, (CFTypeRef *)&el) != kAXErrorSuccess || !el) {
-		el = NULL;
-		pid_t pid = rd_front_pid();
-		if (pid > 0) {
-			AXUIElementRef app = AXUIElementCreateApplication(pid);
-			AXUIElementSetMessagingTimeout(app, 0.3);
-			if (AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute, (CFTypeRef *)&el) != kAXErrorSuccess) el = NULL;
-			CFRelease(app);
-		}
+	pid_t pid = rd_front_pid();
+	if (rd_enable_manual_ax(pid)) usleep(300000); // Chromium builds the tree asynchronously
+	AXUIElementRef el = rd_focused_element(sys, pid);
+	if (el) edit = rd_el_is_edit(el);
+	if (el && !edit && rd_edit_path != 3) {
+		// Electron may report its whole web view (AXWebArea / AXGroup) as the
+		// focus: look under the pointer for the field just clicked.
+		AXUIElementRef hit = rd_edit_under_pointer(pid);
+		if (hit) { CFRelease(el); el = hit; edit = 1; rd_edit_path = 3; }
 	}
 	if (el) {
-		CFTypeRef role = NULL;
-		if (AXUIElementCopyAttributeValue(el, kAXRoleAttribute, &role) == kAXErrorSuccess && role) {
-			edit = CFEqual(role, kAXTextFieldRole) || CFEqual(role, kAXTextAreaRole) ||
-				CFEqual(role, kAXComboBoxRole) || CFEqual(role, CFSTR("AXSearchField"));
-			CFRelease(role);
-		}
-		if (!edit) { // contenteditable in web pages
-			CFTypeRef ed = NULL;
-			if (AXUIElementCopyAttributeValue(el, CFSTR("AXEditable"), &ed) == kAXErrorSuccess && ed) {
-				edit = CFGetTypeID(ed) == CFBooleanGetTypeID() && CFBooleanGetValue(ed);
-				CFRelease(ed);
-			}
-		}
 		if (edit) {
 			int got = 0;
 			CFTypeRef range = NULL, b = NULL;
@@ -122,6 +199,8 @@ static int rd_focus_edit(double *x, double *y) {
 	CFRelease(sys);
 	return edit;
 }
+
+static int rd_last_edit_path(void) { return rd_edit_path; }
 
 static int rd_screen_access(int prompt) {
 	if (CGPreflightScreenCaptureAccess()) return 1;
@@ -358,4 +437,9 @@ func yesNo(b bool) string {
 		return "granted"
 	}
 	return "MISSING"
+}
+
+// editPathNote: how the last FocusedEdit found the field (for agent.log).
+func editPathNote() string {
+	return [...]string{" (no field found)", " (system focus)", " (app focus)", " (under pointer)"}[C.rd_last_edit_path()&3]
 }

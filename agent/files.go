@@ -211,14 +211,14 @@ func (a *Agent) onFileChunk(data []byte) {
 // paste copies the files out of it; batches older than a day are removed).
 func uploadDir(clip bool, batch string) (string, error) {
 	if !clip {
-		home, err := os.UserHomeDir()
+		home, err := userHome()
 		if err != nil {
 			return "", err
 		}
 		dir := filepath.Join(home, "Downloads")
 		return dir, os.MkdirAll(dir, 0o755)
 	}
-	base := filepath.Join(os.TempDir(), "RemoteDesk-paste")
+	base := filepath.Join(userTempDir(), "RemoteDesk-paste")
 	if ents, err := os.ReadDir(base); err == nil {
 		for _, e := range ents {
 			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > 24*time.Hour {
@@ -358,7 +358,7 @@ type fileEntry struct {
 
 func (a *Agent) listDir(vid, id int, path string) {
 	if path == "" {
-		home, err := os.UserHomeDir()
+		home, err := userHome()
 		if err != nil {
 			a.fileErr(vid, id, err)
 			return
@@ -400,7 +400,7 @@ func (a *Agent) listDir(vid, id int, path string) {
 
 // fileRoots: shortcuts shown in the viewer's file panel.
 func fileRoots() []string {
-	home, _ := os.UserHomeDir()
+	home, _ := userHome()
 	roots := []string{home, filepath.Join(home, "Downloads"), filepath.Join(home, "Desktop"), filepath.Join(home, "Documents")}
 	if runtime.GOOS == "windows" {
 		for c := 'C'; c <= 'Z'; c++ {

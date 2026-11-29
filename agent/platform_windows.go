@@ -75,6 +75,9 @@ func hideWindow(cmd *exec.Cmd) {
 }
 
 func restartSelf() {
+	if systemMode {
+		os.Exit(0) // the service starts a fresh one
+	}
 	exe, err := os.Executable()
 	if err == nil {
 		cmd := exec.Command(exe, os.Args[1:]...)
@@ -134,7 +137,10 @@ func platformPipelines(ff string, cfg *Config, encoders []string, sp StreamParam
 }
 
 func captureHint() string {
-	return "Windows: màn hình khoá / UAC không chụp được — hãy mở khoá máy. Kiểm tra agent.log trong C:\\ProgramData\\RemoteDesk."
+	if systemMode {
+		return "Windows: không chụp được màn hình. Kiểm tra agent.log trong C:\\ProgramData\\RemoteDesk."
+	}
+	return "Windows: màn hình khoá / UAC không chụp được với agent cũ — cài lại RemoteDesk bản 0.3.5+ (chạy dạng dịch vụ) để điều khiển cả màn hình khoá. Kiểm tra agent.log trong C:\\ProgramData\\RemoteDesk."
 }
 
 // keepAwake holds ES_DISPLAY_REQUIRED on a dedicated OS thread (the state is per-thread).
@@ -167,7 +173,10 @@ func notifyUser(msg string) {
 	}
 }
 
-func rebootMachine() error {
+// authRestartUser: macOS only (FileVault authenticated restart).
+func authRestartUser() string { return "" }
+
+func rebootMachine(string) error {
 	cmd := exec.Command("shutdown.exe", "/r", "/t", "5", "/c", "RemoteDesk: khởi động lại từ xa")
 	hideWindow(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {

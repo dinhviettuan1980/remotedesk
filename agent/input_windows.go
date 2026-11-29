@@ -62,14 +62,16 @@ type keybdInput struct {
 	_     [8]byte
 }
 
+// sendMouse / sendKey inject on the desktop that is on screen (in system mode
+// that includes the lock screen and UAC prompts; see onInputDesktop).
 func sendMouse(mi mouseInput) {
 	mi.typ = inputMouse
-	procSendInput.Call(1, uintptr(unsafe.Pointer(&mi)), unsafe.Sizeof(mi))
+	onInputDesktop(func() { procSendInput.Call(1, uintptr(unsafe.Pointer(&mi)), unsafe.Sizeof(mi)) })
 }
 
 func sendKey(ki keybdInput) {
 	ki.typ = inputKeyboard
-	procSendInput.Call(1, uintptr(unsafe.Pointer(&ki)), unsafe.Sizeof(ki))
+	onInputDesktop(func() { procSendInput.Call(1, uintptr(unsafe.Pointer(&ki)), unsafe.Sizeof(ki)) })
 }
 
 type winInjector struct {
@@ -236,10 +238,17 @@ type cursorInfo struct {
 // FocusedEdit: the foreground thread's caret (classic and most native text
 // fields), else an I-beam mouse pointer right after the click (browsers,
 // Electron) counts as a text field under the pointer.
-func (w *winInjector) FocusedEdit() (bool, float64, float64, bool) {
+func (w *winInjector) FocusedEdit() (edit bool, x, y float64, ok bool) {
+	// w.mu is taken here, not on the input thread: a MouseMove holding w.mu
+	// waits for that thread.
 	w.mu.Lock()
 	d := w.disp
 	w.mu.Unlock()
+	onInputDesktop(func() { edit, x, y, ok = focusedEdit(d) })
+	return
+}
+
+func focusedEdit(d Display) (bool, float64, float64, bool) {
 	if d.W <= 0 { // no display list: the primary monitor
 		sw, _, _ := procGetSystemMetrics.Call(0) // SM_CXSCREEN
 		sh, _, _ := procGetSystemMetrics.Call(1)
@@ -282,3 +291,6 @@ var (
 	_ [40 - unsafe.Sizeof(keybdInput{})]byte
 	_ [unsafe.Sizeof(keybdInput{}) - 40]byte
 )
+
+// editPathNote: macOS only (agent.log detail).
+func editPathNote() string { return "" }

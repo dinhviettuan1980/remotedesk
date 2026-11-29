@@ -67,6 +67,9 @@ Page custom KeyPage KeyPageLeave
 Section "-stop old" SecStop
   ; Upgrade in place: stop whatever runs from this folder so its files can be replaced.
   ; (Not "schtasks /End": during a remote update this installer may share the task's job.)
+  ; 0.3.5+: stop the service first, or it starts the agent again within a second.
+  nsExec::Exec 'net stop RemoteDeskAgent'
+  Pop $0
   nsExec::Exec 'taskkill /F /IM remote-agent.exe'
   Pop $0
   nsExec::Exec `powershell -NoProfile -Command "Get-Process ffmpeg -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$INSTDIR\*' } | Stop-Process -Force"`
@@ -119,7 +122,7 @@ Section /o "App RemoteDesk (để từ máy này điều khiển máy khác)" Se
 SectionEnd
 
 Section "-register" SecRegister
-  ; Logon task (highest privileges), config ACL, firewall rule for P2P, no sleep on AC; starts the agent.
+  ; Service RemoteDeskAgent (falls back to the logon task), config ACL, firewall rule for P2P, no sleep on AC; starts the agent.
   nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\register.ps1" -Dir "$INSTDIR"'
   Pop $0
   ${If} $0 != 0
@@ -245,6 +248,10 @@ FunctionEnd
 
 Section "Uninstall"
   SetShellVarContext all
+  nsExec::Exec 'net stop RemoteDeskAgent'
+  Pop $0
+  nsExec::Exec 'sc.exe delete RemoteDeskAgent'
+  Pop $0
   nsExec::Exec 'schtasks /End /TN RemoteDesk'
   Pop $0
   nsExec::Exec 'schtasks /Delete /TN RemoteDesk /F'

@@ -188,6 +188,13 @@ func startSession(ff string, cfg *Config, sp StreamParams, sink frameSink, onRea
 			if ctx.Err() != nil {
 				return
 			}
+			if errors.Is(err, errDesktopSwitch) {
+				// Lock / unlock / UAC (system mode): start again on the new
+				// desktop right away; not an outage worth telling the viewer.
+				log.Printf("screen moved to another desktop; restarting capture")
+				time.Sleep(200 * time.Millisecond)
+				continue
+			}
 			if started { // was streaming, then stopped: a new outage
 				outage = false
 				wait = time.Second
@@ -239,6 +246,9 @@ func tryPipelines(ctx context.Context, ff string, cfg *Config, sp StreamParams, 
 			lastGoodMu.Unlock()
 			onReady(p)
 		})
+		if errors.Is(err, errDesktopSwitch) {
+			return started, err
+		}
 		if started {
 			if err == nil {
 				err = errors.New("ffmpeg exited")
@@ -264,22 +274,62 @@ func (s *Session) Stop() {
 	}
 }
 
-// runPipeline runs ffmpeg until ctx is cancelled or it exits. started reports
-// whether at least one frame came out (i.e. this pipeline works).
-func runPipeline(ctx context.Context, ff string, p pipeline, sp StreamParams, sink frameSink, onFirst func()) (started bool, err error) {
-	args := p.args(sp)
-	log.Printf("starting %s: ffmpeg %s", p, strings.Join(args, " "))
+// errDesktopSwitch: the screen moved to another desktop (Windows system mode:
+// lock screen, UAC, unlock), so capture must restart there.
+var errDesktopSwitch = errors.New("input desktop changed")
+
+// capProc is a running ffmpeg: an *exec.Cmd, or on Windows in system mode a
+// process started on a specific desktop.
+type capProc interface {
+	Wait() error
+	Kill() error
+}
+
+type execProc struct{ cmd *exec.Cmd }
+
+func (p execProc) Wait() error { return p.cmd.Wait() }
+func (p execProc) Kill() error { return p.cmd.Process.Kill() }
+
+// startCapture starts ffmpeg; desk != "" puts it on that desktop.
+func startCapture(ctx context.Context, ff string, args []string, desk string, stderr io.Writer) (capProc, io.ReadCloser, error) {
+	if desk != "" {
+		return spawnOnDesktop(ff, args, desk, stderr)
+	}
 	cmd := exec.CommandContext(ctx, ff, args...)
 	hideWindow(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return false, err
+		return nil, nil, err
 	}
-	stderr := &tailBuffer{max: 4096}
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
+		return nil, nil, err
+	}
+	return execProc{cmd}, stdout, nil
+}
+
+// runPipeline runs ffmpeg until ctx is cancelled or it exits. started reports
+// whether at least one frame came out (i.e. this pipeline works).
+func runPipeline(ctx context.Context, ff string, p pipeline, sp StreamParams, sink frameSink, onFirst func()) (started bool, err error) {
+	args := p.args(sp)
+	desk := captureDesktop()
+	if desk != "" {
+		log.Printf("starting %s on %s: ffmpeg %s", p, desk, strings.Join(args, " "))
+	} else {
+		log.Printf("starting %s: ffmpeg %s", p, strings.Join(args, " "))
+	}
+	stderr := &tailBuffer{max: 4096}
+	cmd, stdout, err := startCapture(ctx, ff, args, desk, stderr)
+	if err != nil {
 		return false, err
+	}
+	// System mode: notice when the screen moves to another desktop.
+	var deskTick <-chan time.Time
+	if desk != "" {
+		t := time.NewTicker(500 * time.Millisecond)
+		defer t.Stop()
+		deskTick = t.C
 	}
 
 	chunks := make(chan []byte, 64)
@@ -326,6 +376,9 @@ func runPipeline(ctx context.Context, ff string, p pipeline, sp StreamParams, si
 				if ctx.Err() != nil {
 					return firstFrame, nil
 				}
+				if desk != "" && desktopSwitched(desk) { // e.g. gdigrab: "Couldn't get cursor info (error 5)"
+					return firstFrame, errDesktopSwitch
+				}
 				msg := firstLine(stderr.String())
 				if msg == "" && werr != nil {
 					msg = werr.Error()
@@ -338,7 +391,7 @@ func runPipeline(ctx context.Context, ff string, p pipeline, sp StreamParams, si
 			split.idle()
 		case <-firstDeadline.C:
 			if !firstFrame {
-				_ = cmd.Process.Kill()
+				_ = cmd.Kill()
 				_ = cmd.Wait()
 				msg := firstLine(stderr.String())
 				if msg == "" {
@@ -347,9 +400,15 @@ func runPipeline(ctx context.Context, ff string, p pipeline, sp StreamParams, si
 				return false, errors.New(msg)
 			}
 		case <-ctx.Done():
-			_ = cmd.Process.Kill()
+			_ = cmd.Kill()
 			_ = cmd.Wait()
 			return firstFrame, nil
+		case <-deskTick:
+			if desktopSwitched(desk) {
+				_ = cmd.Kill()
+				_ = cmd.Wait()
+				return firstFrame, errDesktopSwitch
+			}
 		}
 	}
 }
