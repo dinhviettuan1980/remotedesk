@@ -115,33 +115,84 @@ function auditRead(tenantId, n = 50) {
 // in .env. A machine gone for ALERT_AFTER_MIN minutes (default 5) gets one
 // message, and one more when it is back. Only the tenants in ALERT_TENANTS
 // (default "admin"): the admin must not learn about other users' machines.
-// Machines that never reconnect after a relay restart are not noticed.
+// The machines watched are remembered in data/alert-seen.json, so one that
+// does not come back after a relay restart (or was already down) is noticed
+// too; one down for more than 30 days is forgotten.
 const ALERT_TG_TOKEN = process.env.ALERT_TELEGRAM_TOKEN || '';
 const ALERT_TG_CHAT = process.env.ALERT_TELEGRAM_CHAT || '';
 const ALERT_AFTER_MS = (Number(process.env.ALERT_AFTER_MIN) || 5) * 60_000;
 const ALERT_TENANTS = new Set((process.env.ALERT_TENANTS || 'admin').split(',').map((s) => s.trim()).filter(Boolean));
 const offline = new Map(); // agent key → { name, since, timer, alerted }
+const alertsOn = () => !!(ALERT_TG_TOKEN && ALERT_TG_CHAT);
+const SEEN_FILE = path.join(path.dirname(USERS_FILE), 'alert-seen.json');
+const SEEN_FORGET_MS = 30 * 24 * 3600_000;
+let seen = {}; // agent key → { name, tenant, down: ms | null }
+try { seen = JSON.parse(fs.readFileSync(SEEN_FILE, 'utf8')) || {}; } catch { seen = {}; }
+let seenTimer = null;
+function saveSeen() {
+  clearTimeout(seenTimer);
+  seenTimer = setTimeout(() => {
+    const tmp = `${SEEN_FILE}.tmp`;
+    fs.writeFile(tmp, JSON.stringify(seen), (e) => {
+      if (e) console.log(`alert: ${e.message}`);
+      else fs.rename(tmp, SEEN_FILE, () => {});
+    });
+  }, 200);
+}
 
-function sendAlert(text) {
+// Telegram is often unreachable from Vietnam for a moment (connection reset):
+// retry a few times, 10 s / 40 s / 2.5 min apart, before giving up.
+function sendAlert(text, attempt = 0) {
+  const retry = (why) => {
+    console.log(`alert: ${why}${attempt < 3 ? ' (retrying)' : ' (giving up)'}`);
+    if (attempt < 3) setTimeout(() => sendAlert(text, attempt + 1), 10_000 * 4 ** attempt);
+  };
   fetch(`https://api.telegram.org/bot${ALERT_TG_TOKEN}/sendMessage`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ chat_id: ALERT_TG_CHAT, text }),
     signal: AbortSignal.timeout(15_000),
-  }).then((r) => { if (!r.ok) console.log(`alert: Telegram HTTP ${r.status}`); })
-    .catch((e) => console.log(`alert: ${e.message}`));
+  }).then((r) => {
+    if (r.ok) return;
+    if (r.status >= 500 || r.status === 429) retry(`Telegram HTTP ${r.status}`);
+    else console.log(`alert: Telegram HTTP ${r.status}`);
+  }).catch((e) => retry(e.message));
+}
+
+// After a restart: every remembered machine counts as down from when it was
+// last seen going (or from now) until it reconnects.
+function watchRemembered() {
+  if (!alertsOn()) return;
+  const now = Date.now();
+  let changed = false;
+  for (const [key, s] of Object.entries(seen)) {
+    if (s.down && now - s.down > SEEN_FORGET_MS) { delete seen[key]; changed = true; continue; }
+    if (ALERT_TENANTS.has(s.tenant)) agentDown(key, s, s.down || now, !!(s.down && s.alerted));
+  }
+  if (changed) saveSeen();
 }
 
 const hhmm = (t) => new Date(t).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
 
-function agentDown(key, agent) {
-  if (!ALERT_TG_TOKEN || !ALERT_TG_CHAT || !ALERT_TENANTS.has(agent.tenant)) return;
-  const o = { name: agent.name, since: Date.now(), alerted: false };
-  o.timer = setTimeout(() => { o.alerted = true; sendAlert(`🔴 ${o.name}: offline từ ${hhmm(o.since)}`); }, ALERT_AFTER_MS);
+function agentDown(key, agent, since = Date.now(), alerted = false) {
+  if (!alertsOn() || !ALERT_TENANTS.has(agent.tenant)) return;
+  if (!seen[key] || seen[key].down !== since) { seen[key] = { name: agent.name, tenant: agent.tenant, down: since }; saveSeen(); }
+  const o = { name: agent.name, since, alerted };
+  if (!alerted) { // already told before a restart: only "back online" is still news
+    o.timer = setTimeout(() => {
+      o.alerted = true;
+      if (seen[key]) { seen[key].alerted = true; saveSeen(); }
+      sendAlert(`🔴 ${o.name}: offline từ ${hhmm(o.since)}`);
+    }, Math.max(0, ALERT_AFTER_MS - (Date.now() - since)));
+  }
   offline.set(key, o);
 }
 
-function agentUp(key) {
+function agentUp(key, agent) {
+  if (alertsOn() && ALERT_TENANTS.has(agent.tenant)) {
+    const s = seen[key];
+    if (!s || s.down || s.name !== agent.name) { seen[key] = { name: agent.name, tenant: agent.tenant, down: null }; saveSeen(); }
+  }
   const o = offline.get(key);
   if (!o) return;
   offline.delete(key);
@@ -648,7 +699,7 @@ function onAgent(ws, url, ip, tenant) {
     for (const v of agent.viewers) { v.p2p = false; sendJson(v.ws, { t: 'rtc-reset' }); }
   }
   agents.set(key, agent);
-  agentUp(key);
+  agentUp(key, agent);
   ws.isAlive = true;
   console.log(`agent up: ${key} (${agent.name}, ${agent.os} ${agent.ver}) from ${ip}`);
   sendJson(ws, { t: 'ice', servers: iceServers(`a-${tenant.id}`) });
@@ -847,3 +898,4 @@ setInterval(() => {
 }, 20_000).unref();
 
 server.listen(PORT, HOST, () => console.log(`remote-desk relay on ${HOST}:${PORT} (${PUBLIC_URLS.join(', ')})`));
+watchRemembered();
