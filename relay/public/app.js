@@ -269,7 +269,11 @@ function startSession(id) {
     rxFrames: 0, // relay frames received this second (for auto quality)
     // "Tự động": index into AUTO_LEVELS, seconds bad / good in a row, last change.
     aq: { level: 1, bad: 0, good: 0, changed: 0 },
-    noTurn: false, // TURN lost too much this session: P2P only if direct
+    // P2P only when the path is direct. Through TURN the media crosses the
+    // same VPS as the relay, so it gains nothing, and on 4G / behind a VPN it
+    // took 20–90 s to set up after every reconnect and froze while still
+    // "connected" (2026-12-05). The relay (WebSocket) is the steady path.
+    noTurn: true,
     p2pAudio: null, // <audio> playing the P2P Opus track
     // Displays of the remote machine (agent 0.2.6+, from "info").
     screens: null,
@@ -1060,6 +1064,13 @@ async function updateStats() {
       const st = await p2pStats();
       kbps = st.kbps;
       path = `P2P${st.kind ? ' ' + st.kind : ''}${st.rtt != null ? ` ${Math.round(st.rtt * 1000)} ms` : ''}`;
+      if (S === s && st.kind === 'TURN' && s.noTurn) {
+        // The agent's own TURN candidate can still pair with ours: leave P2P
+        // for good this connection and stay on the relay.
+        s.p2pFails = 99;
+        stopP2P('chỉ đi qua TURN');
+        return;
+      }
       if (S === s) autoQuality(st.loss > 0.03 || st.froze, st.kind);
     } catch { path = 'P2P'; }
     if (S !== s) return;
@@ -2045,7 +2056,7 @@ $('sel-zoom').onchange = (e) => { setZoom(e.target.value); stage.focus(); };
 
 $('sel-quality').onchange = (e) => {
   prefs.set('quality', e.target.value);
-  if (S) { S.aq = { level: 1, bad: 0, good: 0, changed: performance.now() }; S.noTurn = false; }
+  if (S) { S.aq = { level: 1, bad: 0, good: 0, changed: performance.now() }; }
   sendNow({ t: 'cfg', ...currentQuality() });
   stage.focus();
 };
