@@ -562,6 +562,7 @@ async function startP2P() {
     if (!S || S.video !== video) return;
     if (video.videoWidth) {
       if (!S.p2pLive) goLive();
+      S.p2pFrameAt = performance.now();
       draw(video, video.videoWidth, video.videoHeight);
     }
     video.requestVideoFrameCallback(onVideoFrame);
@@ -595,6 +596,16 @@ async function startP2P() {
     // A brief blip can recover, but don't leave a frozen picture for long.
     else if (st === 'disconnected') dropTimer = setTimeout(() => { if (S && S.pc === pc) stopP2P('mất kết nối'); }, 3000);
   };
+  // The agent encodes a constant 30/15 fps, so a live P2P path that stops
+  // delivering frames is frozen even while WebRTC still says "connected"
+  // (seen on 4G: taps reached the Mac but the phone kept an old picture).
+  // Hidden pages pause frame callbacks, so only judge while visible.
+  clearInterval(S.p2pWatch);
+  S.p2pWatch = setInterval(() => {
+    if (!S || S.pc !== pc) return;
+    if (document.visibilityState !== 'visible') { S.p2pFrameAt = performance.now(); return; }
+    if (S.p2pLive && performance.now() - (S.p2pFrameAt || 0) > 3000) stopP2P('đứng hình');
+  }, 1000);
   // No picture within this time (blocked UDP, symmetric NAT…): stay on the relay.
   S.p2pTimer = setTimeout(() => { if (S && S.pc === pc && !S.p2pLive) stopP2P('quá thời gian'); }, 15000);
 
@@ -642,6 +653,7 @@ function stopP2P(reason) {
   if (!S) return;
   clearTimeout(S.p2pTimer);
   clearTimeout(S.p2pRetry);
+  clearInterval(S.p2pWatch);
   const wasLive = S.p2pLive;
   S.p2pLive = false;
   S.dc = null;
