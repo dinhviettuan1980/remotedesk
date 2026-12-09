@@ -3,6 +3,19 @@
 
 const $ = (id) => document.getElementById(id);
 
+// Android app (viewer-android/): the WebView exposes RDAndroid; wrap it like
+// the other apps' rdNative. The window resizes for the keyboard there (as in
+// Chrome), and the app says when it is up (rdKeyboardOpen).
+if (!window.rdNative && window.RDAndroid) {
+  window.rdNative = {
+    platform: 'android', autoKeyboard: true, kbEvents: false,
+    showKeyboard: () => window.RDAndroid.showKeyboard(),
+    saveStart: (name, mime) => window.RDAndroid.saveStart(name, mime),
+    saveChunk: (b64) => window.RDAndroid.saveChunk(b64),
+    saveEnd: () => window.RDAndroid.saveEnd(),
+  };
+}
+
 const QUALITY = {
   eco: { fps: 24, maxw: 1280, kbps: 1500 },
   balanced: { fps: 30, maxw: 1920, kbps: 3500 },
@@ -86,6 +99,9 @@ async function showDevices() {
   show('devices');
   loadMe();
   $('unsupported').hidden = 'VideoDecoder' in window;
+  if (window.rdNative && window.rdNative.platform === 'android') {
+    $('unsupported').textContent = 'WebView của điện thoại này quá cũ (cần bản 94 trở lên). Vào Google Play cập nhật “Android System WebView” và Chrome, rồi mở lại app.';
+  }
   await refreshDevices();
   loadInstall();
   clearInterval(devicesTimer);
@@ -1742,6 +1758,7 @@ function onEdit(m) {
   if (!m.on) { offer.hidden = true; return; }
   if (window.rdNative && window.rdNative.autoKeyboard) {
     vkb.focus();
+    if (window.rdNative.showKeyboard) window.rdNative.showKeyboard();
     // iOS may still refuse a keyboard that no tap asked for: then offer the button.
     setTimeout(() => { if (!keyboardShown()) showKbOffer(); }, 700);
     return;
@@ -1752,7 +1769,8 @@ function onEdit(m) {
 // The on-screen keyboard is up when the visual viewport lost a keyboard's height.
 function keyboardShown() {
   const vv = window.visualViewport;
-  return document.activeElement === vkb && (nativeKbHeight() > 100 || (!!vv && vv.height < window.innerHeight - 120));
+  return document.activeElement === vkb && (nativeKbHeight() > 100 || window.rdKeyboardOpen === true
+    || (!!vv && vv.height < window.innerHeight - 120));
 }
 
 function nativeKbHeight() { return (window.rdNative && window.rdNative.kbEvents && window.rdKeyboardHeight) || 0; }
@@ -1764,7 +1782,10 @@ function showKbOffer() {
 }
 
 // Blur first: focus() on an already focused field does not bring the keyboard back.
-$('kb-offer').onclick = () => { $('kb-offer').hidden = true; vkb.blur(); vkb.focus(); };
+$('kb-offer').onclick = () => {
+  $('kb-offer').hidden = true; vkb.blur(); vkb.focus();
+  if (window.rdNative && window.rdNative.showKeyboard) window.rdNative.showKeyboard();
+};
 window.addEventListener('rdkeyboard', fitToKeyboard);
 if (window.visualViewport) {
   visualViewport.addEventListener('resize', fitToKeyboard);

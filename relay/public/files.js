@@ -180,6 +180,8 @@ function onFileData(buf) {
 }
 
 function saveBlob(name, chunks) {
+  // Android app: a WebView cannot download blob: URLs, so hand the bytes over.
+  if (window.rdNative && window.rdNative.saveStart) { saveNative(name, new Blob(chunks)); return; }
   const url = URL.createObjectURL(new Blob(chunks));
   const a = document.createElement('a');
   a.href = url;
@@ -188,6 +190,19 @@ function saveBlob(name, chunks) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+async function saveNative(name, blob) {
+  const n = window.rdNative;
+  if (!n.saveStart(name, blob.type || '')) return;
+  const STEP = 3 << 18; // 768 KiB: whole base64 groups, a modest string per call
+  for (let off = 0; off < blob.size; off += STEP) {
+    const buf = new Uint8Array(await blob.slice(off, off + STEP).arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    if (!n.saveChunk(btoa(bin))) return;
+  }
+  n.saveEnd();
 }
 
 // ---------------------------------------------------------------- messages from the agent

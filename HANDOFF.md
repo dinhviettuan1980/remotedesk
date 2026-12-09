@@ -32,6 +32,7 @@ Phần mềm điều khiển máy tính từ xa **cho máy cá nhân của chủ
 | `viewer-win/` | App Windows: Go + WebView2. ⛶ toàn màn hình (cửa sổ không viền phủ cả taskbar); khi đang 🖱 điều khiển thì hook bàn phím cấp thấp (`keyhook.go`) gửi Win / Alt+Tab / Alt+Esc / Ctrl+Esc / Alt+Space sang máy kia. Ctrl+Alt+Enter để thoát. |
 | `viewer-mac/` | App Mac: Swift + WKWebView (`RemoteDesk-mac.zip`). ⌘W/⌘Q/⌘T gửi sang máy kia. |
 | `viewer-ios/` | App iPhone/iPad: UIKit + WKWebView toàn màn hình, tự mở bàn phím khi click trúng ô nhập ở máy kia, giữ màn hình sáng, file tải về mở share sheet. XcodeGen (`project.yml`); `build.sh` build và cài qua cáp; `--dev URL` để thử relay khác. |
+| `viewer-android/` | App Android điều khiển máy khác ("RD Điều khiển"): Kotlin + WebView, không thư viện ngoài. Tải công khai `/dl/RemoteDesk-Viewer-Android.apk`, build trong `scripts/build.sh` cùng khoá ký với `android-agent/`. |
 | `scripts/` | `build.sh` (test + build tất cả ra `relay/dist`), `deploy.sh` (build + rsync + restart), `setup-turn.sh`, `setup-nsis.sh`. |
 
 ## Giao thức (tóm tắt, chi tiết ở đầu `relay/server.js`)

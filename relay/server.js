@@ -441,8 +441,8 @@ function setupExe(req, token, app) {
 
 // Installers anyone may download (they hold no access code; the code typed
 // during setup decides which group of machines this one joins).
-// The Android APK holds no token either: the app asks for the access code.
-const PUBLIC_DL = new Set([...Object.keys(SETUP_EXES), '/dl/RemoteDesk-Installer.pkg', '/dl/RemoteDesk-Agent-Installer.pkg', '/install-pi.sh', '/dl/RemoteDesk-Android.apk']);
+// The Android APKs hold no token either: the apps ask for the access code.
+const PUBLIC_DL = new Set([...Object.keys(SETUP_EXES), '/dl/RemoteDesk-Installer.pkg', '/dl/RemoteDesk-Agent-Installer.pkg', '/install-pi.sh', '/dl/RemoteDesk-Android.apk', '/dl/RemoteDesk-Viewer-Android.apk']);
 
 const SETUP_CMDS = {
   '/dl/RemoteDesk-Setup.cmd': true, // agent + app

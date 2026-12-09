@@ -65,7 +65,8 @@ Mở `https://remote.tuandv.id.vn`, tải bộ cài (trang đăng nhập, hoặc
 - macOS: agent là `~/Library/Application Support/RemoteDesk/RemoteDesk.app` (LaunchAgent); cần cấp **Screen Recording** + **Accessibility** cho RemoteDesk. Bộ cài chỉ thay agent khi có bản mới (so hash), nên chạy lại không làm mất quyền.
 - App điều khiển: `viewer-win/` (Go + WebView2) và `viewer-mac/` (Swift + WKWebView) — cửa sổ bọc trang viewer; trên Mac ⌘W/⌘Q/⌘T được gửi sang máy kia.
   - App Windows, bấm ⛶ khi đang 🖱 Điều khiển: cửa sổ phủ cả màn hình (ẩn taskbar, thanh công cụ thu lên mép trên). Phím Windows, Alt+Tab, Alt+Esc, Ctrl+Esc, Alt+Space gửi sang máy kia. **Ctrl+Alt+Enter** để thoát. Không chặn được Ctrl+Alt+Del và Win+L.
-- Điện thoại: dùng trình duyệt. Mặc định màn hình là **touchpad** (kéo = di chuột, chạm = click, chạm 2 ngón / giữ = click phải, giữ rồi kéo = kéo thả, 2 ngón = cuộn, chụm 2 ngón = zoom); đổi sang "chạm trực tiếp" ở ⋯ → ☝. Nút ⌨ mở bàn phím kèm hàng phím Esc / Tab / Ctrl / Alt / ⌘ / ⇧ / mũi tên (Ctrl/Alt/⌘/⇧ dính cho phím kế tiếp, chạm đúp để khoá). Xoay ngang thì thanh công cụ tự ẩn, chạm ▾ ở mép trên để hiện.
+- **App điều khiển cho Android** ([viewer-android/](viewer-android/), Kotlin, Android 8+, tên "RD Điều khiển"): WebView toàn màn hình bọc trang viewer, như app iPhone. Link tải công khai: GitHub Release `android-viewer-<version>` (https://github.com/dinhviettuan1980/remotedesk/releases/download/android-viewer-0.1.0/RemoteDesk-Viewer-Android.apk), vì từ 2026-12-07 cả site relay nằm sau cổng SSO `tuandv.id.vn` (nginx `snippets/sso-gate.conf`, chỉ `/ws/` và `/api/token-check` mở). Bản trên relay `/dl/RemoteDesk-Viewer-Android.apk` (trang đăng nhập và mục "Cài RemoteDesk lên máy tính") chỉ tải được sau khi đăng nhập SSO. APK không chứa mã, app hỏi mã khi đăng nhập; trang SSO (tên miền cha và các tên miền con) mở ngay trong app, site khác và link `/dl/` mở bằng trình duyệt. Khác với Chrome: ẩn thanh hệ thống trong phiên, giữ màn hình sáng, tự mở bàn phím khi click trúng ô chữ ở máy kia, file tải từ máy kia lưu qua hộp thoại "Lưu" của Android, Back thoát phiên. Trang web nhận app qua `window.RDAndroid` (bọc thành `window.rdNative` ở đầu `app.js`). Cần WebView 94+ (WebCodecs); bản cũ hơn thì app nhắc cập nhật "Android System WebView" trên Google Play. Thử với relay khác: `./gradlew assembleDebug -PrdServer=http://10.0.2.2:8799/` (bản debug cho phép http). Khác app agent ([android-agent/](android-agent/), để điều khiển chính điện thoại), cùng khoá ký.
+- Điện thoại: dùng trình duyệt hoặc app ở trên. Mặc định màn hình là **touchpad** (kéo = di chuột, chạm = click, chạm 2 ngón / giữ = click phải, giữ rồi kéo = kéo thả, 2 ngón = cuộn, chụm 2 ngón = zoom); đổi sang "chạm trực tiếp" ở ⋯ → ☝. Nút ⌨ mở bàn phím kèm hàng phím Esc / Tab / Ctrl / Alt / ⌘ / ⇧ / mũi tên (Ctrl/Alt/⌘/⇧ dính cho phím kế tiếp, chạm đúp để khoá). Xoay ngang thì thanh công cụ tự ẩn, chạm ▾ ở mép trên để hiện.
 
 `remote-agent -check` để tự kiểm tra trên máy; log ở `agent.log` cạnh `config.json`.
 
@@ -99,7 +100,7 @@ Cài: tab Điện thoại → **Thêm điện thoại Android** → mở link AP
 ## Phát triển & deploy
 
 ```bash
-./scripts/build.sh                 # test + build agent (Windows exe, macOS universal, Pi linux, Android APK) → relay/dist
+./scripts/build.sh                 # test + build agent (Windows exe, macOS universal, Pi linux, Android APK agent + viewer) → relay/dist
 SSHPASS=… ./scripts/deploy.sh      # build + rsync relay + restart systemd
 SSHPASS=… ./scripts/deploy.sh --setup   # lần đầu: token, nginx, certbot
 ```

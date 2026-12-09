@@ -125,6 +125,11 @@ elif [ -d "$SDK" ] && [ -n "$JDK17" ]; then
     && JAVA_HOME="$JDK17" ./gradlew -q --console=plain assembleRelease \
     && cp app/build/outputs/apk/release/app-release.apk "$OUT/RemoteDesk-Android.apk" \
     && sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts > "$OUT/android-agent-version.txt")
+  # Viewer app (control other machines from the phone), same key.
+  echo "▸ Android viewer app (RemoteDesk-Viewer-Android.apk)"
+  (cd ../viewer-android && printf 'sdk.dir=%s\n' "$SDK" > local.properties \
+    && JAVA_HOME="$JDK17" ./gradlew -q --console=plain assembleRelease \
+    && cp app/build/outputs/apk/release/app-release.apk "$OUT/RemoteDesk-Viewer-Android.apk")
 else
   echo "  (Android SDK or JDK 17 not found — skipping the Android app)"
 fi
