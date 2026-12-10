@@ -228,3 +228,18 @@ func clipboardWrite(text string) error {
 	cmd.Env = append(os.Environ(), "LANG=en_US.UTF-8")
 	return cmd.Run()
 }
+
+// lockScreen: the system shortcut Ctrl+Cmd+Q. The lock screen stays in this
+// session, so the viewer can still see it and type the password.
+func lockScreen(a *Agent) error {
+	a.inMu.Lock()
+	defer a.inMu.Unlock()
+	keys := []string{"ControlLeft", "MetaLeft", "KeyQ"}
+	for _, k := range keys {
+		a.input.Key(k, true)
+	}
+	for i := len(keys) - 1; i >= 0; i-- {
+		a.input.Key(keys[i], false)
+	}
+	return nil
+}

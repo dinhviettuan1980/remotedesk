@@ -246,6 +246,7 @@ function startSession(id) {
   stopSession();
   clearInterval(devicesTimer);
   show('session');
+  $('btn-lock').hidden = true;
   const canvas = $('screen');
   S = {
     id,
@@ -388,6 +389,7 @@ function onControl(m) {
       S.agent = m.agent;
       S.ice = m.ice || ICE_SERVERS;
       $('sess-name').textContent = m.agent.name;
+      updateLockButton();
       document.title = `${m.agent.name} — RemoteDesk`;
       const key = `swap:${m.agent.id}`;
       const def = IS_MAC_VIEWER !== (m.agent.os === 'darwin'); // swap by default across OSes
@@ -766,8 +768,11 @@ function onInfo(m) {
   S.agentCmds = !!m.reboot; // agent 0.3.0+
   S.agentNotify = !!m.notify;
   S.agentClipImg = !!m.clipimg;
+  S.agentLock = !!m.lock; // agent 0.3.7+
+  S.agentSystem = !!m.system; // Windows service mode: streams the lock screen too
   S.agentAuthUser = m.authrestart || ''; // agent 0.3.5+ Mac with FileVault: user whose password unlocks it on restart
   renderAgentMenu();
+  updateLockButton();
   if (!Array.isArray(m.screens)) return; // older agent: one display, no choice
   const switched = S.switching != null && m.screen === S.switching;
   S.screens = m.screens;
@@ -2156,6 +2161,30 @@ $('sel-keys').onchange = (e) => {
   if (!keys) return;
   for (const c of keys) send({ t: 'kd', c });
   for (const c of [...keys].reverse()) send({ t: 'ku', c });
+};
+
+// 🔒 Lock the remote screen. Mac: Ctrl+⌘+Q works with any agent. Windows:
+// Win+L can't be injected, so agent 0.3.7+ calls LockWorkStation.
+function lockSupported() {
+  return !!S && (S.agentLock || (S.agent && S.agent.os === 'darwin'));
+}
+function updateLockButton() { $('btn-lock').hidden = !lockSupported(); }
+$('btn-lock').onclick = () => {
+  stage.focus();
+  if (!lockSupported()) return;
+  const win = S.agent && S.agent.os === 'windows';
+  if (win && !S.agentSystem &&
+      !confirm('Khoá màn hình máy Windows này? Agent đang chạy trong phiên người dùng nên sẽ không thấy và không mở khoá được màn hình khoá từ xa: cần nhập mật khẩu tại máy (hoặc cài agent dạng dịch vụ).')) return;
+  if (S.agentLock) { sendNow({ t: 'lock' }); flashNotice('Đã khoá màn hình máy kia.'); return; }
+  if (!S.control) { // older Mac agent: send the shortcut as keys
+    nudgeMode();
+    flashNotice('Đang ở chế độ 👁 Chỉ xem — chuyển sang 🖱 Điều khiển để khoá màn hình.');
+    return;
+  }
+  const keys = ['ControlLeft', 'MetaLeft', 'KeyQ'];
+  for (const c of keys) send({ t: 'kd', c });
+  for (const c of [...keys].reverse()) send({ t: 'ku', c });
+  flashNotice('Đã khoá màn hình máy kia.');
 };
 
 // iPhone Safari has no Fullscreen API; the iOS app is always fullscreen.

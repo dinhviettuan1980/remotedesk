@@ -254,3 +254,9 @@ func clipboardWrite(text string) error {
 	}
 	return nil // the system owns h now
 }
+
+// lockScreen: same as Win+L, which SendInput cannot send (Windows keeps it
+// for the real keyboard). Runs in the user's session, also in system mode.
+func lockScreen(*Agent) error {
+	return runInUserSession(`C:\Windows\System32\rundll32.exe`, []string{"user32.dll,LockWorkStation"})
+}

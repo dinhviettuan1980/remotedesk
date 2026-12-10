@@ -379,7 +379,7 @@ func (a *Agent) handle(data []byte) {
 		return
 	}
 	switch m.T {
-	case "setcfg", "reboot", "restart", "clipimg", "screen":
+	case "setcfg", "reboot", "restart", "clipimg", "screen", "lock":
 		if a.isGated() { // consent.go: a viewer nobody allowed yet changes nothing here
 			return
 		}
@@ -436,6 +436,12 @@ func (a *Agent) handle(data []byte) {
 				a.sendJSON(map[string]string{"t": "notice", "msg": "Không khởi động lại được: " + err.Error()})
 			}
 		}()
+	case "lock":
+		log.Printf("lock screen requested by viewer")
+		if err := lockScreen(a); err != nil {
+			log.Printf("lock: %v", err)
+			a.sendJSON(map[string]string{"t": "notice", "msg": "Không khoá được màn hình: " + err.Error()})
+		}
 	case "clipimg": // a pasted image: put it on this clipboard, then the viewer sends the paste keys
 		a.setClipImage(m.PNG)
 	case "screen":
@@ -575,7 +581,7 @@ func (a *Agent) restart(sp StreamParams) {
 	// Displays and audio go out now, not only once capture works: a display
 	// that cannot be captured must not hide the way to pick another one.
 	info := map[string]any{"t": "info", "os": runtime.GOOS, "screens": screenInfos(displays), "screen": idx, "audio": audioAvailable(a.ff),
-		"notify": a.cfg.Notify, "reboot": true, "clipimg": true, "authrestart": cachedAuthRestartUser()}
+		"notify": a.cfg.Notify, "reboot": true, "clipimg": true, "lock": true, "system": systemMode, "authrestart": cachedAuthRestartUser()}
 	a.sendJSON(info)
 	s := startSession(a.ff, a.cfg, sp, a.sendFrame,
 		func(p pipeline) {
