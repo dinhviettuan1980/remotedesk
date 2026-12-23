@@ -137,6 +137,7 @@ async function refreshDevices() {
     li.onclick = () => { location.hash = `#/${isPi(a) ? 'pi' : 'd'}/${encodeURIComponent(a.id)}`; };
     if (!a.latest) updating.delete(a.id);
     if (a.canUpdate) li.querySelector('.meta').after(updateButton(a));
+    if (a.canShutdown) li.querySelector('.dot').before(shutdownButton(a));
     return li;
   }));
   $('device-empty').hidden = tab !== 'pc' || list.length > 0;
@@ -180,6 +181,34 @@ function updateButton(a) {
       alert(`Không gửi được lệnh cập nhật: ${err.message}`);
       b.disabled = false;
       b.textContent = 'Cập nhật';
+    }
+  };
+  return b;
+}
+
+// ⏻ next to a Windows / Mac machine (agent 0.3.8+): shut it down, no session needed.
+const shuttingDown = new Map(); // agent id → time ⏻ was clicked
+function shutdownButton(a) {
+  const b = document.createElement('button');
+  b.className = 'dev-power';
+  const busy = shuttingDown.has(a.id) && Date.now() - shuttingDown.get(a.id) < 120_000;
+  b.textContent = busy ? 'Đang tắt…' : '⏻';
+  b.disabled = busy;
+  b.title = `Tắt máy "${a.name}"`;
+  b.onclick = async (e) => {
+    e.stopPropagation();
+    const who = a.watching ? `\n\n${a.watching} người đang xem máy này.` : '';
+    if (!confirm(`Tắt máy "${a.name}"? Ứng dụng đang mở có thể hỏi lưu. Sau khi tắt, RemoteDesk không bật lại được: cần bật máy tại chỗ.${who}`)) return;
+    b.disabled = true;
+    b.textContent = 'Đang tắt…';
+    try {
+      const r = await fetch('/api/agents/shutdown', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+      shuttingDown.set(a.id, Date.now());
+    } catch (err) {
+      alert(`Không gửi được lệnh tắt máy: ${err.message}`);
+      b.disabled = false;
+      b.textContent = '⏻';
     }
   };
   return b;
@@ -769,6 +798,7 @@ function onInfo(m) {
   S.agentNotify = !!m.notify;
   S.agentClipImg = !!m.clipimg;
   S.agentLock = !!m.lock; // agent 0.3.7+
+  S.agentShutdown = !!m.shutdown; // agent 0.3.8+
   S.agentSystem = !!m.system; // Windows service mode: streams the lock screen too
   S.agentAuthUser = m.authrestart || ''; // agent 0.3.5+ Mac with FileVault: user whose password unlocks it on restart
   renderAgentMenu();
@@ -840,6 +870,7 @@ function renderAgentMenu() {
   };
   add('toggle-notify', S.agentNotify ? 'Thông báo trên máy kia khi có người xem: đang bật' : 'Thông báo trên máy kia khi có người xem: đang tắt');
   add('reboot-machine', 'Khởi động lại máy kia');
+  if (S.agentShutdown) add('shutdown-machine', 'Tắt máy kia');
   if (agentTypesText()) add('type-clip', 'Gõ nội dung clipboard (cho ô không cho dán)');
 }
 
@@ -2127,7 +2158,7 @@ $('sel-keys').onchange = (e) => {
   e.target.value = '';
   stage.focus();
   if (!S) return;
-  const agentCmd = ['restart-agent', 'update-agent', 'toggle-notify', 'reboot-machine'].includes(v);
+  const agentCmd = ['restart-agent', 'update-agent', 'toggle-notify', 'reboot-machine', 'shutdown-machine'].includes(v);
   if (!S.control && !agentCmd) {
     nudgeMode();
     flashNotice('Đang ở chế độ 👁 Chỉ xem — bấm nút đó để chuyển sang 🖱 Điều khiển rồi gửi phím.');
@@ -2146,6 +2177,10 @@ $('sel-keys').onchange = (e) => {
     const mac = S.agent && S.agent.os === 'darwin';
     const warn = mac ? ' Mac bật FileVault sẽ cần nhập mật khẩu tại máy sau khi khởi động.' : ' Agent chỉ chạy lại sau khi Windows đăng nhập (cần bật tự đăng nhập).';
     if (confirm(`Khởi động lại máy "${S.agent ? S.agent.name : ''}"? Ứng dụng đang mở có thể hỏi lưu.${warn}`)) sendNow({ t: 'reboot' });
+    return;
+  }
+  if (v === 'shutdown-machine') {
+    if (confirm(`Tắt máy "${S.agent ? S.agent.name : ''}"? Ứng dụng đang mở có thể hỏi lưu. Sau khi tắt, RemoteDesk không bật lại được: cần bật máy tại chỗ.`)) sendNow({ t: 'shutdown' });
     return;
   }
   if (v === 'restart-agent') {

@@ -379,7 +379,7 @@ func (a *Agent) handle(data []byte) {
 		return
 	}
 	switch m.T {
-	case "setcfg", "reboot", "restart", "clipimg", "screen", "lock":
+	case "setcfg", "reboot", "shutdown", "restart", "clipimg", "screen", "lock":
 		if a.isGated() { // consent.go: a viewer nobody allowed yet changes nothing here
 			return
 		}
@@ -434,6 +434,15 @@ func (a *Agent) handle(data []byte) {
 			if err := rebootMachine(pw); err != nil {
 				log.Printf("reboot: %v", err)
 				a.sendJSON(map[string]string{"t": "notice", "msg": "Không khởi động lại được: " + err.Error()})
+			}
+		}()
+	case "shutdown": // also from the device list, without a session
+		log.Printf("machine shutdown requested")
+		a.sendJSON(map[string]string{"t": "notice", "msg": "Đang tắt máy…"})
+		go func() {
+			if err := shutdownMachine(); err != nil {
+				log.Printf("shutdown: %v", err)
+				a.sendJSON(map[string]string{"t": "notice", "msg": "Không tắt được máy: " + err.Error()})
 			}
 		}()
 	case "lock":
@@ -581,7 +590,7 @@ func (a *Agent) restart(sp StreamParams) {
 	// Displays and audio go out now, not only once capture works: a display
 	// that cannot be captured must not hide the way to pick another one.
 	info := map[string]any{"t": "info", "os": runtime.GOOS, "screens": screenInfos(displays), "screen": idx, "audio": audioAvailable(a.ff),
-		"notify": a.cfg.Notify, "reboot": true, "clipimg": true, "lock": true, "system": systemMode, "authrestart": cachedAuthRestartUser()}
+		"notify": a.cfg.Notify, "reboot": true, "clipimg": true, "lock": true, "shutdown": true, "system": systemMode, "authrestart": cachedAuthRestartUser()}
 	a.sendJSON(info)
 	s := startSession(a.ff, a.cfg, sp, a.sendFrame,
 		func(p pipeline) {

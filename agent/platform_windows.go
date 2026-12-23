@@ -185,6 +185,15 @@ func rebootMachine(string) error {
 	return nil
 }
 
+func shutdownMachine() error {
+	cmd := exec.Command("shutdown.exe", "/s", "/t", "5", "/c", "RemoteDesk: tắt máy từ xa")
+	hideWindow(cmd)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%v %s", err, firstLine(string(out)))
+	}
+	return nil
+}
+
 // ---------------------------------------------------------------- clipboard
 
 func openClipboard() error {

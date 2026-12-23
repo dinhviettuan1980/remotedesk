@@ -142,6 +142,15 @@ func rebootMachine(pw string) error {
 	return authRestart(pw)
 }
 
+// shutdownMachine: like Apple menu → Shut Down; apps may ask to save.
+func shutdownMachine() error {
+	out, err := exec.Command("osascript", "-e", `tell application "System Events" to shut down`).CombinedOutput()
+	if err != nil {
+		return errors.New(firstLine(string(out)))
+	}
+	return nil
+}
+
 // authRestartUser: the user name to ask the password of when this Mac has
 // FileVault on and supports an authenticated restart, else "".
 func authRestartUser() string {

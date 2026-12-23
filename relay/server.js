@@ -325,12 +325,17 @@ function canSelfUpdate(a) {
   return a.os === 'linux' || a.os === 'android';
 }
 
+// Shut down from the device list: Windows / macOS agent 0.3.8+.
+function canShutdown(a) {
+  return (a.os === 'windows' || a.os === 'darwin') && /^\d+(\.\d+)*$/.test(a.ver) && cmpVer(a.ver, '0.3.8') >= 0;
+}
+
 function agentSummary(a) {
   const latest = latestAgent(a.os);
   const outdated = !!latest && /^\d+(\.\d+)*$/.test(a.ver) && cmpVer(a.ver, latest) < 0;
   return {
     id: a.id, name: a.name, os: a.os, ver: a.ver, since: a.since, busy: a.viewers.size > 0, watching: a.viewers.size,
-    latest: outdated ? latest : undefined, canUpdate: outdated && canSelfUpdate(a),
+    latest: outdated ? latest : undefined, canUpdate: outdated && canSelfUpdate(a), canShutdown: canShutdown(a),
   };
 }
 
@@ -553,6 +558,17 @@ const server = http.createServer(async (req, res) => {
       if (!canSelfUpdate(a)) return sendJsonRes(res, 400, { error: 'agent quá cũ, cần cài lại tại máy' });
       console.log(`update requested from the device list: ${agentKey(t.id, id)} (${a.ver} → ${latestAgent(a.os)})`);
       sendJson(a.ws, { t: 'update' });
+      return sendJsonRes(res, 200, { ok: true });
+    }
+    if (p === '/api/agents/shutdown' && req.method === 'POST') {
+      if (!PUBLIC_URLS.includes(req.headers.origin || '')) return sendJsonRes(res, 403, { error: 'origin' });
+      let id = '';
+      try { id = String(JSON.parse(await readBody(req)).id || ''); } catch { /* bad body */ }
+      const a = agents.get(agentKey(t.id, id));
+      if (!a) return sendJsonRes(res, 404, { error: 'máy đang offline' });
+      if (!canShutdown(a)) return sendJsonRes(res, 400, { error: 'cần agent 0.3.8 trở lên, bấm Cập nhật trước' });
+      console.log(`shutdown requested from the device list: ${agentKey(t.id, id)} by ${t.name}`);
+      sendJson(a.ws, { t: 'shutdown' });
       return sendJsonRes(res, 200, { ok: true });
     }
     if (p === '/api/agents') {

@@ -41,6 +41,9 @@ button[type=submit] { background: var(--accent); border-color: var(--accent); co
 .device .title { font-weight: 600; }
 .device .dev-update { padding: 5px 12px; font-size: 13px; border-color: var(--accent); color: var(--accent); white-space: nowrap; }
 .device .dev-update:disabled { opacity: .6; }
+.device .dev-power { padding: 5px 10px; font-size: 14px; white-space: nowrap; margin-right: 8px; }
+.device .dev-power:hover:not(:disabled) { border-color: #e5484d; color: #e5484d; }
+.device .dev-power:disabled { opacity: .6; }
 .device .sub { color: var(--muted); font-size: 13px; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); flex: none; }
 .dot.busy { background: #f0b429; }
