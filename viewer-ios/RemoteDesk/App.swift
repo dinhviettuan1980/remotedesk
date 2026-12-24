@@ -6,7 +6,8 @@
 //  • the keyboard opens by itself when a click lands in a remote text field
 //    (Safari only opens it from a tap, so there the page shows a button);
 //  • the screen stays awake during a session;
-//  • downloaded files open the share sheet (save to Files, AirDrop, …).
+//  • downloaded files open the share sheet (save to Files, AirDrop, …);
+//  • landscape while watching a computer (the page asks via messageHandlers.rd).
 import UIKit
 import WebKit
 import ObjectiveC
@@ -32,21 +33,47 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 }
 
-final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+// The content controller keeps its handlers alive: go through a weak box.
+final class WeakHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ t: WKScriptMessageHandler) { target = t }
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+        target?.userContentController(c, didReceive: m)
+    }
+}
+
+final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     private var web: WKWebView!
+    private var landscape = false
     private var urlObservation: NSKeyValueObservation?
     private var downloads: [ObjectIdentifier: URL] = [:]
 
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .bottom }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        landscape ? .landscape : (UIDevice.current.userInterfaceIdiom == .pad ? .all : .allButUpsideDown)
+    }
+
+    // {orientation: "landscape" | "auto"} from the page: landscape during a
+    // session with a computer, free rotation otherwise.
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+        guard let body = m.body as? [String: Any], let o = body["orientation"] as? String else { return }
+        let want = o == "landscape"
+        guard want != landscape else { return }
+        landscape = want
+        setNeedsUpdateOfSupportedInterfaceOrientations()
+        if want, let scene = view.window?.windowScene {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { _ in }
+        }
+    }
 
     override func loadView() {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .default() // persistent: log in once
         cfg.allowsInlineMediaPlayback = true // the P2P <video> decodes off-screen
         cfg.mediaTypesRequiringUserActionForPlayback = []
-        cfg.applicationNameForUserAgent = "RemoteDeskApp/0.1"
+        cfg.applicationNameForUserAgent = "RemoteDeskApp/0.2"
         let ucc = WKUserContentController()
         let auto = WebController.allowProgrammaticKeyboard()
         ucc.addUserScript(WKUserScript(source: "window.rdNative = { platform: 'ios', autoKeyboard: \(auto), kbEvents: true };",
@@ -56,6 +83,7 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate,
             (() => { const m = document.querySelector('meta[name=viewport]');
               if (m) m.content += ', maximum-scale=1, user-scalable=no'; })();
             """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        ucc.add(WeakHandler(self), name: "rd")
         cfg.userContentController = ucc
 
         web = WKWebView(frame: .zero, configuration: cfg)

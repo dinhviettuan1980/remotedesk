@@ -14,6 +14,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.Rect
 import android.net.Uri
 import android.net.http.SslError
@@ -122,6 +123,7 @@ class MainActivity : Activity() {
         inSession = session
         if (session) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (!session) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         applyBars()
     }
 
@@ -181,6 +183,14 @@ class MainActivity : Activity() {
         @JavascriptInterface fun version(): String = BuildConfig.VERSION_NAME
 
         @JavascriptInterface fun showKeyboard() { main.post { this@MainActivity.showKeyboard() } }
+
+        // "landscape" while watching a computer (either way up), "auto" otherwise.
+        @JavascriptInterface fun orientation(o: String) {
+            main.post {
+                requestedOrientation = if (o == "landscape") ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
 
         @JavascriptInterface fun saveStart(name: String, mime: String): Boolean {
             closeSave()

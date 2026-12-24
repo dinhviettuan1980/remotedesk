@@ -14,6 +14,16 @@ if (!window.rdNative && window.RDAndroid) {
     saveChunk: (b64) => window.RDAndroid.saveChunk(b64),
     saveEnd: () => window.RDAndroid.saveEnd(),
   };
+  if (typeof window.RDAndroid.orientation === 'function') window.rdNative.orientation = (o) => window.RDAndroid.orientation(o); // app 0.2.0+
+}
+// iOS app 0.2+: window.webkit.messageHandlers.rd
+if (window.rdNative && window.rdNative.platform === 'ios' && !window.rdNative.orientation && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rd) {
+  window.rdNative.orientation = (o) => window.webkit.messageHandlers.rd.postMessage({ orientation: o });
+}
+// Phone apps: landscape while watching a computer (its screen is wide), back
+// to free rotation after. Phones and Pis keep whatever the user holds.
+function nativeOrientation(o) {
+  if (window.rdNative && window.rdNative.orientation) try { window.rdNative.orientation(o); } catch { /* old app */ }
 }
 
 const QUALITY = {
@@ -346,6 +356,7 @@ function startSession(id) {
 
 function stopSession() {
   if (!S) return;
+  nativeOrientation('auto');
   S.closed = true;
   clearTimeout(S.retry);
   $('kb-offer').hidden = true;
@@ -419,6 +430,7 @@ function onControl(m) {
       S.ice = m.ice || ICE_SERVERS;
       $('sess-name').textContent = m.agent.name;
       updateLockButton();
+      nativeOrientation(m.agent.os === 'windows' || m.agent.os === 'darwin' ? 'landscape' : 'auto');
       document.title = `${m.agent.name} — RemoteDesk`;
       const key = `swap:${m.agent.id}`;
       const def = IS_MAC_VIEWER !== (m.agent.os === 'darwin'); // swap by default across OSes

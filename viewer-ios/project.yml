@@ -9,8 +9,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: '5.0'
-    MARKETING_VERSION: '0.1'
-    CURRENT_PROJECT_VERSION: '1'
+    MARKETING_VERSION: '0.2'
+    CURRENT_PROJECT_VERSION: '2'
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: GXSFH7K2X5
     # Page the app opens; build.sh overrides it to try an unreleased viewer.

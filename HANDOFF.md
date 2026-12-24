@@ -18,7 +18,7 @@ Phần mềm điều khiển máy tính từ xa **cho máy cá nhân của chủ
     - Agent: `~/Library/Application Support/RemoteDesk/RemoteDesk.app` (LaunchAgent `vn.tuandv.remotedesk`), ký bằng chứng chỉ Apple Development cố định nên cập nhật không mất quyền Screen Recording / Accessibility.
     - App điều khiển: `/Applications/RemoteDesk.app`.
   - `win-guo31ala26r` (WIN-GUO31ALA26R): **chỉ agent**, `C:\ProgramData\RemoteDesk`, Task Scheduler task `RemoteDesk` khi đăng nhập. Capture gdigrab + libx264 (không có encoder GPU dùng được).
-  - iPhone: app `viewer-ios/` cài qua cáp (`viewer-ios/build.sh`).
+  - iPhone: app `viewer-ios/` cài qua cáp hoặc Wi-Fi (`viewer-ios/build.sh`).
 
 ## Thành phần trong repo
 | Thư mục | Nội dung |
@@ -31,7 +31,7 @@ Phần mềm điều khiển máy tính từ xa **cho máy cá nhân của chủ
 | `setup-mac/` | `.pkg` không chứa token: postinstall lấy token từ link tải (`?t=`) nếu có, không thì hỏi (để trống = giữ mã cũ). |
 | `viewer-win/` | App Windows: Go + WebView2. ⛶ toàn màn hình (cửa sổ không viền phủ cả taskbar); khi đang 🖱 điều khiển thì hook bàn phím cấp thấp (`keyhook.go`) gửi Win / Alt+Tab / Alt+Esc / Ctrl+Esc / Alt+Space sang máy kia. Ctrl+Alt+Enter để thoát. |
 | `viewer-mac/` | App Mac: Swift + WKWebView (`RemoteDesk-mac.zip`). ⌘W/⌘Q/⌘T gửi sang máy kia. |
-| `viewer-ios/` | App iPhone/iPad: UIKit + WKWebView toàn màn hình, tự mở bàn phím khi click trúng ô nhập ở máy kia, giữ màn hình sáng, file tải về mở share sheet. XcodeGen (`project.yml`); `build.sh` build và cài qua cáp; `--dev URL` để thử relay khác. |
+| `viewer-ios/` | App iPhone/iPad: UIKit + WKWebView toàn màn hình, tự mở bàn phím khi click trúng ô nhập ở máy kia, giữ màn hình sáng, xoay ngang khi xem máy tính (0.2+, `messageHandlers.rd`), file tải về mở share sheet. XcodeGen (`project.yml`); `build.sh` build và cài qua cáp; `--dev URL` để thử relay khác. |
 | `viewer-android/` | App Android điều khiển máy khác ("RD Điều khiển"): Kotlin + WebView, không thư viện ngoài. Tải công khai `/dl/RemoteDesk-Viewer-Android.apk`, build trong `scripts/build.sh` cùng khoá ký với `android-agent/`. |
 | `scripts/` | `build.sh` (test + build tất cả ra `relay/dist`), `deploy.sh` (build + rsync + restart), `setup-turn.sh`, `setup-nsis.sh`. |
 
