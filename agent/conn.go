@@ -62,6 +62,9 @@ type Agent struct {
 	editMu    sync.Mutex // text-field check after clicks / keys (checkEdit)
 	editTimer *time.Timer
 	editClick bool
+
+	stateQuit chan struct{} // inputstate.go
+	stateLast string
 }
 
 func newAgent(cfg *Config, ff string) *Agent {
@@ -555,6 +558,7 @@ func (a *Agent) startViewing(sp StreamParams) {
 	}
 	a.mu.Unlock()
 	a.input.Wake()
+	a.startInputState()
 	a.restart(sp)
 	a.syncAudio()
 }
@@ -629,6 +633,7 @@ func (a *Agent) leave() {
 	a.lossy = false
 	a.mu.Unlock()
 	a.syncAudio()
+	a.stopInputState()
 	if s != nil {
 		s.Stop()
 	}

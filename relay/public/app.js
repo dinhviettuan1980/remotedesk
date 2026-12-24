@@ -360,6 +360,8 @@ function stopSession() {
   S.closed = true;
   clearTimeout(S.retry);
   $('kb-offer').hidden = true;
+  $('input-warn').hidden = true;
+  stopFling();
   clearInterval(S.statsTimer);
   stopP2P(null);
   filesReset();
@@ -372,6 +374,26 @@ function stopSession() {
   if (nativeFs) window.rdNative.fullscreen();
   nativeKeys();
 }
+
+// Agent 0.3.9+: input reaches nothing on the remote machine right now.
+const INPUT_WARN = {
+  noaccess: () => '⚠ Máy Mac chưa cho RemoteDesk quyền Trợ năng (Accessibility): chỉ xem được, chuột và phím không có tác dụng. Tại máy đó: System Settings → Privacy & Security → Accessibility → bật remote-agent, rồi Phím… → Khởi động lại agent.',
+  secure: () => '⚠ Máy kia đang ở màn hình khoá / đăng nhập hoặc hộp thoại quản trị (UAC). Agent ở máy này không chạy chế độ hệ thống nên không điều khiển được màn hình đó. Cài lại agent bằng bộ cài mới để điều khiển được cả ở đây.',
+  elevated: (app) => `⚠ Cửa sổ đang ở trên cùng${app ? ` (${app})` : ''} chạy quyền quản trị cao hơn agent: Windows chặn chuột và phím vào cửa sổ đó. Bấm sang cửa sổ khác thì điều khiển lại được.`,
+};
+
+function renderInputWarn() {
+  const st = S && S.inputState, f = st && INPUT_WARN[st.s];
+  const key = st ? `${st.s}|${st.app}` : '';
+  const on = !!(f && S.control && S.inputWarnHidden !== key);
+  $('input-warn').hidden = !on;
+  if (on) $('input-warn-text').textContent = f(st.app);
+}
+$('input-warn-x').onclick = () => {
+  if (S && S.inputState) S.inputWarnHidden = `${S.inputState.s}|${S.inputState.app}`;
+  renderInputWarn();
+  stage.focus();
+};
 
 function setOverlay(text) {
   const o = $('overlay');
@@ -440,6 +462,9 @@ function onControl(m) {
       syncZoomSelect();
       fitCanvas();
       $('key-meta').textContent = m.agent.os === 'darwin' ? '⌘' : 'Win';
+      S.inputState = null; // the agent (re)connected: it reports again
+      renderInputWarn();
+      renderKeyRow();
       setOverlay('Đang chờ hình ảnh…');
       renderAndroid();
       S.screenSynced = false; // the agent may have restarted on its default display
@@ -449,6 +474,10 @@ function onControl(m) {
     }
     case 'rtc':
       onRtc(m);
+      break;
+    case 'inputstate': // agent 0.3.9+: why input does nothing (or "" once it works again)
+      S.inputState = m.s ? { s: m.s, app: m.app || '' } : null;
+      renderInputWarn();
       break;
     case 'edit': // agent 0.2.4+: the focus is (not) a text field after a click / while typing
       onEdit(m);
@@ -1274,7 +1303,44 @@ function sendMoveTo(t) {
   flushMove();
 }
 
+// Direct touch: show where a tap / scroll landed, so a miss is visible.
+function ripple(t, kind) {
+  const ses = $('session'), sr = ses.getBoundingClientRect();
+  const d = document.createElement('div');
+  d.className = `touch-ripple${kind ? ` ${kind}` : ''}`;
+  d.style.left = `${t.clientX - sr.left}px`;
+  d.style.top = `${t.clientY - sr.top}px`;
+  ses.append(d);
+  setTimeout(() => d.remove(), 700);
+}
+
+// Two-finger scroll keeps going after a quick flick, slowing down, like
+// scrolling on the phone itself. Any new touch stops it.
+let fling = null;
+function stopFling() {
+  if (fling) cancelAnimationFrame(fling.raf);
+  fling = null;
+}
+function startFling(vx, vy) {
+  stopFling();
+  if (Math.hypot(vx, vy) < 0.35) return; // px per ms: a slow lift just stops
+  const f = { vx, vy, t: performance.now(), t0: performance.now(), raf: 0 };
+  const step = (now) => {
+    if (fling !== f || !S || !S.control) return;
+    const dt = Math.min(50, now - f.t);
+    f.t = now;
+    sendWheel(f.vx * dt * 2, f.vy * dt * 2);
+    const k = Math.pow(0.94, dt / 16);
+    f.vx *= k; f.vy *= k;
+    if (Math.hypot(f.vx, f.vy) < 0.04 || now - f.t0 > 3000) { fling = null; return; }
+    f.raf = requestAnimationFrame(step);
+  };
+  fling = f;
+  f.raf = requestAnimationFrame(step);
+}
+
 function clickAt(t, b) {
+  if (!isTrackpad()) ripple(t, b === 2 ? 'right' : '');
   sendMoveTo(t);
   send({ t: 'md', b });
   send({ t: 'mu', b });
@@ -1365,6 +1431,7 @@ const onStage = (e) => e.target === canvas || e.target === stage;
 stage.addEventListener('touchstart', (e) => {
   if (!S || !onStage(e)) return;
   e.preventDefault();
+  stopFling();
   if ($('session').classList.contains('tb-show')) hideToolbar();
   if (touch && touch.timer) clearTimeout(touch.timer);
   if (e.touches.length >= 2) {
@@ -1406,14 +1473,21 @@ stage.addEventListener('touchmove', (e) => {
         // Direct touch: scroll what is under the fingers. The wheel goes to the
         // window under the pointer, which was still where the last tap was (e.g.
         // Zalo's message pane, so its chat list never scrolled).
-        if (S.control && !isTrackpad()) sendMoveTo(touch.c0);
+        if (S.control && !isTrackpad()) { sendMoveTo(touch.c0); ripple(touch.c0, 'scroll'); }
+        touch.vx = touch.vy = 0;
+        touch.lastT = e.timeStamp;
       }
     }
     if (touch.mode === 'pinch') doPinch(e.touches);
     else if (touch.mode === 'scroll') {
       const c = touchCenter(e.touches);
       // Fingers move up → content scrolls down (positive dy), like a trackpad.
-      sendWheel((touch.last.clientX - c.clientX) * 2, (touch.last.clientY - c.clientY) * 2);
+      const dx = touch.last.clientX - c.clientX, dy = touch.last.clientY - c.clientY;
+      sendWheel(dx * 2, dy * 2);
+      const dt = Math.max(1, e.timeStamp - touch.lastT);
+      touch.vx = 0.6 * (dx / dt) + 0.4 * touch.vx; // px per ms, smoothed
+      touch.vy = 0.6 * (dy / dt) + 0.4 * touch.vy;
+      touch.lastT = e.timeStamp;
       touch.last = c;
     }
     return;
@@ -1460,6 +1534,10 @@ stage.addEventListener('touchend', (e) => {
   if (!S || !touch) return;
   e.preventDefault();
   if (touch.timer) clearTimeout(touch.timer);
+  if (touch.mode === 'scroll') { // lifted while moving: keep scrolling a little
+    if (S.control && e.timeStamp - touch.lastT < 80) startFling(touch.vx, touch.vy);
+    touch.mode = 'done';
+  }
   if (touch.mode === 'two') { // two-finger tap = right click
     if (S.control && performance.now() - touch.t0 < 350) { if (isTrackpad()) clickCursor(2); else clickAt(touch.c0, 2); }
     touch.mode = 'done';
@@ -1506,7 +1584,7 @@ for (const b of $('android-nav').querySelectorAll('button')) {
 // One-time help for the touch gestures (also ⋯ → ❔).
 const HINTS = {
   trackpad: 'Kéo 1 ngón: di chuột\nChạm: click · Chạm 2 lần: double-click\nChạm 2 ngón hoặc giữ: click phải\nGiữ rồi kéo: kéo thả\n2 ngón kéo: cuộn\nChụm / mở 2 ngón: zoom',
-  direct: 'Kéo 1 ngón: di chuyển màn hình\nChạm: click tại chỗ chạm (ô chữ → bàn phím)\nGiữ: click phải · Giữ rồi kéo: kéo thả / bôi đen\n2 ngón kéo: cuộn\nChụm / mở 2 ngón: zoom\nBấm nút nhỏ: zoom to ra, hoặc Touchpad (⋯ → ☝).',
+  direct: 'Kéo 1 ngón: di chuyển màn hình\nChạm: click tại chỗ chạm (ô chữ → bàn phím)\nGiữ: click phải · Giữ rồi kéo: kéo thả / bôi đen\n2 ngón kéo: cuộn (vuốt nhanh rồi thả: cuộn trôi tiếp)\nChụm / mở 2 ngón: zoom\n⌘ / Ctrl trên thanh công cụ: hàng phím tắt (Chép, Dán, Esc, mũi tên…)\nBấm nút nhỏ: zoom to ra, hoặc Touchpad (⋯ → ☝).',
   android: 'Chạm, giữ, vuốt như cầm điện thoại\n2 ngón kéo: cuộn\nChụm / mở 2 ngón: zoom\n◁ ○ ▢ dưới màn hình: Back, Home, ứng dụng gần đây',
 };
 
@@ -1724,9 +1802,13 @@ keyrow.addEventListener('pointerdown', (e) => {
   const b = e.target.closest('button');
   e.preventDefault(); // keep focus (and the phone keyboard) on the textarea
   if (!b) return;
-  if (b.dataset.act === 'hide') { vkb.blur(); stage.focus(); return; }
+  if (b.dataset.act === 'hide') {
+    if (document.activeElement === vkb) { vkb.blur(); stage.focus(); } else setKeysPinned(false);
+    return;
+  }
   if (!S || !S.control) { nudgeMode(); return; }
   if (b.dataset.mod) { toggleMod(b.dataset.mod); return; }
+  if (b.dataset.sc) { pressShortcut(b.dataset.sc); return; }
   const code = b.dataset.k, mods = takeMods();
   pressCombo(mods, code);
   stopKeyRepeat();
@@ -1739,12 +1821,46 @@ for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) keyrow.addEvent
 keyrow.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
 keyrow.addEventListener('mousedown', (e) => e.preventDefault());
 
+// The shortcut row: the same action whatever the remote OS (⌘ on a Mac, Ctrl on Windows).
+const SHORTCUTS = {
+  copy: 'KeyC', cut: 'KeyX', paste: 'KeyV', undo: 'KeyZ', all: 'KeyA', find: 'KeyF', close: 'KeyW', switch: 'Tab',
+};
+function pressShortcut(name) {
+  const mac = S.agent && S.agent.os === 'darwin';
+  const base = name === 'switch' ? (mac ? 'MetaLeft' : 'AltLeft') : (mac ? 'MetaLeft' : 'ControlLeft');
+  const mods = takeMods().filter((c) => c !== base);
+  pressCombo([base, ...mods], SHORTCUTS[name]);
+}
+
+// ⌘ in the toolbar (phones): the key rows stay under the screen without the keyboard.
+function keysPinned() { return !!(S && S.control && IS_TOUCH && !isAndroid() && prefs.get('keysPinned', false)); }
+function setKeysPinned(on) {
+  prefs.set('keysPinned', on);
+  renderKeyRow();
+}
+function renderKeyRow() {
+  const mac = !!(S && S.agent && S.agent.os === 'darwin');
+  const btn = $('btn-keys');
+  btn.hidden = !IS_TOUCH || !S || !S.agent || isAndroid();
+  btn.textContent = mac ? '⌘' : 'Ctrl';
+  btn.classList.toggle('on', prefs.get('keysPinned', false));
+  $('sc-switch').textContent = mac ? '⌘Tab' : 'Alt+Tab';
+  fitToKeyboard();
+}
+$('btn-keys').onclick = () => {
+  if (!S || !S.control) { nudgeMode(); return; }
+  setKeysPinned(!prefs.get('keysPinned', false));
+};
+
 // While the phone keyboard is up, fit the session into what is left of the
 // screen (visualViewport) so the keyboard does not cover the remote screen.
 function fitToKeyboard() {
   const ses = $('session'), vv = window.visualViewport;
   const open = document.activeElement === vkb;
-  keyrow.hidden = !open;
+  const was = keyrow.hidden;
+  keyrow.hidden = !open && !keysPinned();
+  $('keyrow-sc').hidden = open; // with the keyboard up, room for one row only
+  if (was !== keyrow.hidden && !open) setTimeout(fitCanvas, 0);
   if (!open || !vv) { ses.style.top = ses.style.height = ses.style.bottom = ses.style.minHeight = ses.style.paddingBottom = ''; return; }
   ses.style.minHeight = '0'; // .screen's min-height: 100% would keep it full height behind the keyboard
   ses.style.paddingBottom = '0'; // the home-indicator inset is under the keyboard now: no gap above it
@@ -2088,7 +2204,10 @@ function setControl(on) {
     touch = null;
   }
   S.control = on;
+  stopFling();
   updateMode();
+  renderInputWarn();
+  renderKeyRow();
   nativeKeys();
   placeCursor();
   if (!on && document.activeElement === vkb) vkb.blur();

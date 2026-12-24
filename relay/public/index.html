@@ -276,6 +276,7 @@
         <button id="btn-help" class="menu-only" title="Cách dùng cảm ứng">❔ Cử chỉ cảm ứng</button>
       </div>
       <span id="getclip" class="getclip" hidden><button id="btn-getclip">📥</button><button id="btn-getclip-x" title="Bỏ qua, không lấy về">✕</button></span>
+      <button id="btn-keys" title="Hàng phím tắt: Chép, Dán, Hoàn tác, Esc, mũi tên…" hidden>⌘</button>
       <button id="btn-kb" title="Bàn phím (điện thoại)">⌨</button>
       <button id="btn-more" title="Thêm">⋯</button>
     </div>
@@ -287,6 +288,8 @@
       </div>
       <div id="overlay" class="overlay">Đang kết nối…</div>
       <div id="fs-hint" class="fs-hint" hidden></div>
+      <!-- Agent 0.3.9+: why clicks and keys do nothing right now. -->
+      <div id="input-warn" class="input-warn" hidden><span id="input-warn-text"></span><button id="input-warn-x" title="Ẩn">✕</button></div>
       <div id="clip-toast" class="clip-toast" hidden>
         <span id="clip-toast-text"></span>
         <button id="clip-toast-get">Tải về</button>
@@ -321,20 +324,35 @@
       </div>
       <button type="button" id="reboot-plain" class="reboot-plain">Khởi động lại không có mật khẩu (máy sẽ dừng ở màn hình mở khoá FileVault)</button>
     </form>
-    <!-- Extra keys above the phone keyboard; Ctrl/Alt/⌘/Shift are sticky. -->
+    <!-- Extra keys above the phone keyboard; Ctrl/Alt/⌘/Shift are sticky.
+         ⌘ in the toolbar pins it (with the shortcut row) without the keyboard. -->
     <div id="keyrow" class="keyrow" hidden>
-      <button data-k="Escape">Esc</button>
-      <button data-k="Tab">Tab</button>
-      <button data-mod="ControlLeft">Ctrl</button>
-      <button data-mod="AltLeft">Alt</button>
-      <button data-mod="MetaLeft" id="key-meta">⌘</button>
-      <button data-mod="ShiftLeft">⇧</button>
-      <button data-k="ArrowLeft">←</button>
-      <button data-k="ArrowUp">↑</button>
-      <button data-k="ArrowDown">↓</button>
-      <button data-k="ArrowRight">→</button>
-      <button data-k="Delete">Del</button>
-      <button data-act="hide" title="Ẩn bàn phím">⌨▾</button>
+      <div id="keyrow-sc" class="krow" hidden>
+        <button data-sc="copy">Chép</button>
+        <button data-sc="cut">Cắt</button>
+        <button data-sc="paste">Dán</button>
+        <button data-sc="undo">Hoàn tác</button>
+        <button data-sc="all">Chọn hết</button>
+        <button data-sc="find">Tìm</button>
+        <button data-sc="switch" id="sc-switch">⌘Tab</button>
+        <button data-sc="close">Đóng tab</button>
+        <button data-k="Backspace">⌫</button>
+        <button data-k="Enter">↵</button>
+      </div>
+      <div class="krow">
+        <button data-k="Escape">Esc</button>
+        <button data-k="Tab">Tab</button>
+        <button data-mod="ControlLeft">Ctrl</button>
+        <button data-mod="AltLeft">Alt</button>
+        <button data-mod="MetaLeft" id="key-meta">⌘</button>
+        <button data-mod="ShiftLeft">⇧</button>
+        <button data-k="ArrowLeft">←</button>
+        <button data-k="ArrowUp">↑</button>
+        <button data-k="ArrowDown">↓</button>
+        <button data-k="ArrowRight">→</button>
+        <button data-k="Delete">Del</button>
+        <button data-act="hide" title="Ẩn">▾</button>
+      </div>
     </div>
     <!-- File transfer (files.js): browse the remote machine, send / get files. -->
     <aside id="files-panel" class="files-panel" hidden>

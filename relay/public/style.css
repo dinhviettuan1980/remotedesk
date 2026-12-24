@@ -117,7 +117,7 @@ button[type=submit] { background: var(--accent); border-color: var(--accent); co
 .install .alt .cmd { margin: 6px 0; }
 .toolbar .mode { font-weight: 600; }
 .toolbar .mode.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-#btn-audio.on { border-color: var(--accent); }
+#btn-audio.on, #btn-keys.on { border-color: var(--accent); }
 .toolbar .mode.pulse { animation: rd-pulse .9s ease-out 2; }
 @keyframes rd-pulse { 0% { box-shadow: 0 0 0 0 rgba(76,141,255,.8); } 100% { box-shadow: 0 0 0 10px rgba(76,141,255,0); } }
 #screen.view-only { cursor: default; }
@@ -238,7 +238,9 @@ button[type=submit] { background: var(--accent); border-color: var(--accent); co
 .touch-hint button { background: var(--accent); border-color: var(--accent); color: #fff; }
 
 /* Extra keys above the phone keyboard. */
-.keyrow { display: flex; gap: 4px; padding: 6px; flex: none; background: var(--panel); border-top: 1px solid var(--line); touch-action: none; }
+.keyrow { display: flex; flex-direction: column; gap: 4px; padding: 6px; flex: none; background: var(--panel); border-top: 1px solid var(--line); touch-action: none; }
+.keyrow[hidden], .krow[hidden] { display: none; }
+.krow { display: flex; gap: 4px; }
 .keyrow button { flex: 1 1 0; min-width: 0; padding: 10px 0; font-size: 14px; border-radius: 6px; -webkit-user-select: none; user-select: none; }
 .keyrow button.armed { border-color: var(--accent); color: var(--accent); }
 .keyrow button.locked { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -308,3 +310,17 @@ button[type=submit] { background: var(--accent); border-color: var(--accent); co
   .pi-facts dd { margin-bottom: 8px; }
   .pi-bar .lbl { display: none; }
 }
+
+/* Agent 0.3.9+: input is blocked on the remote machine (app.js, renderInputWarn). */
+.input-warn { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 14; width: max-content; max-width: calc(100% - 24px);
+  display: flex; gap: 10px; align-items: flex-start; background: #4a3300; color: #ffe2a8; border: 1px solid #a8740a; border-radius: 10px;
+  padding: 9px 10px 9px 14px; font-size: 14px; line-height: 1.4; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+.input-warn[hidden] { display: none; }
+.input-warn button { background: transparent; border: 0; color: inherit; padding: 0 4px; font-size: 16px; }
+/* Direct touch: where a tap / scroll landed on the remote screen. */
+.touch-ripple { position: absolute; left: 0; top: 0; width: 34px; height: 34px; margin: -17px 0 0 -17px; z-index: 6; pointer-events: none;
+  border-radius: 50%; border: 2px solid rgba(255,255,255,.9); background: rgba(80,160,255,.35); box-shadow: 0 0 0 1px rgba(0,0,0,.4);
+  animation: rd-ripple .45s ease-out forwards; }
+.touch-ripple.right { background: rgba(255,170,60,.45); }
+.touch-ripple.scroll { width: 22px; height: 22px; margin: -11px 0 0 -11px; animation-duration: .6s; }
+@keyframes rd-ripple { from { transform: scale(.4); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
