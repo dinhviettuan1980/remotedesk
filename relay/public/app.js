@@ -1212,6 +1212,21 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 // Back/forward mouse buttons would otherwise navigate the viewer page.
 for (const ev of ['mouseup', 'auxclick']) canvas.addEventListener(ev, (e) => { if (e.button > 2) e.preventDefault(); });
 
+// Windows: many programs (Win32, Qt, Zalo…) ignore a wheel message smaller
+// than one notch (WHEEL_DELTA 120), so small touch/trackpad deltas never
+// scrolled them. Send whole notches only: the agent maps 100px to 120.
+let wheelRest = { dx: 0, dy: 0 };
+function sendWheel(dx, dy) {
+  if (!isWinAgent()) { send({ t: 'wh', dx: Math.round(dx), dy: Math.round(dy) }); return; }
+  wheelRest.dx += dx;
+  wheelRest.dy += dy;
+  const nx = Math.trunc(wheelRest.dx / 100), ny = Math.trunc(wheelRest.dy / 100);
+  if (!nx && !ny) return;
+  wheelRest.dx -= nx * 100;
+  wheelRest.dy -= ny * 100;
+  send({ t: 'wh', dx: nx * 100, dy: ny * 100 });
+}
+
 stage.addEventListener('wheel', (e) => {
   if (!S || !S.control) return;
   e.preventDefault();
@@ -1222,7 +1237,7 @@ stage.addEventListener('wheel', (e) => {
   if (!wheelAcc.scheduled) {
     wheelAcc.scheduled = true;
     requestAnimationFrame(() => {
-      send({ t: 'wh', dx: Math.round(wheelAcc.dx), dy: Math.round(wheelAcc.dy) });
+      sendWheel(wheelAcc.dx, wheelAcc.dy);
       wheelAcc = { dx: 0, dy: 0, scheduled: false };
     });
   }
@@ -1387,6 +1402,7 @@ stage.addEventListener('touchmove', (e) => {
       if (spread > 24 || (!S.control && (spread > 4 || moved > 4))) touch.mode = 'pinch';
       else if (moved > 12) {
         touch.mode = 'scroll';
+        wheelRest = { dx: 0, dy: 0 };
         // Direct touch: scroll what is under the fingers. The wheel goes to the
         // window under the pointer, which was still where the last tap was (e.g.
         // Zalo's message pane, so its chat list never scrolled).
@@ -1397,7 +1413,7 @@ stage.addEventListener('touchmove', (e) => {
     else if (touch.mode === 'scroll') {
       const c = touchCenter(e.touches);
       // Fingers move up → content scrolls down (positive dy), like a trackpad.
-      send({ t: 'wh', dx: Math.round((touch.last.clientX - c.clientX) * 2), dy: Math.round((touch.last.clientY - c.clientY) * 2) });
+      sendWheel((touch.last.clientX - c.clientX) * 2, (touch.last.clientY - c.clientY) * 2);
       touch.last = c;
     }
     return;
