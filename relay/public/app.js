@@ -1373,7 +1373,13 @@ stage.addEventListener('touchmove', (e) => {
       const moved = Math.hypot(c.clientX - touch.c0.clientX, c.clientY - touch.c0.clientY);
       const spread = Math.abs(touchDist(e.touches) - touch.d0);
       if (spread > 24 || (!S.control && (spread > 4 || moved > 4))) touch.mode = 'pinch';
-      else if (moved > 12) touch.mode = 'scroll';
+      else if (moved > 12) {
+        touch.mode = 'scroll';
+        // Direct touch: scroll what is under the fingers. The wheel goes to the
+        // window under the pointer, which was still where the last tap was (e.g.
+        // Zalo's message pane, so its chat list never scrolled).
+        if (S.control && !isTrackpad()) sendMoveTo(touch.c0);
+      }
     }
     if (touch.mode === 'pinch') doPinch(e.touches);
     else if (touch.mode === 'scroll') {
