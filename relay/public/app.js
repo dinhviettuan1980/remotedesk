@@ -20,11 +20,26 @@ if (!window.rdNative && window.RDAndroid) {
 if (window.rdNative && window.rdNative.platform === 'ios' && !window.rdNative.orientation && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rd) {
   window.rdNative.orientation = (o) => window.webkit.messageHandlers.rd.postMessage({ orientation: o });
 }
-// Phone apps: landscape while watching a computer (its screen is wide), back
-// to free rotation after. Phones and Pis keep whatever the user holds.
+// Phone apps: portrait by default; ⋯ → ⟳ Xoay ngang locks landscape for that
+// machine (remembered), back to free rotation when the session ends.
 function nativeOrientation(o) {
   if (window.rdNative && window.rdNative.orientation) try { window.rdNative.orientation(o); } catch { /* old app */ }
 }
+function wantLandscape() { return !!(S && S.agent && prefs.get(`land:${S.agent.id}`, false)); }
+function renderRotate() {
+  const b = $('btn-rotate'), on = wantLandscape();
+  b.hidden = !(window.rdNative && window.rdNative.orientation) || !S || !S.agent;
+  b.classList.toggle('on', on);
+  b.querySelector('.menu-label').textContent = on ? ' Xoay dọc' : ' Xoay ngang';
+  b.title = on ? 'Trở lại màn hình dọc' : 'Xoay ngang màn hình điện thoại';
+}
+$('btn-rotate').onclick = () => {
+  if (!S || !S.agent) return;
+  const on = !wantLandscape();
+  prefs.set(`land:${S.agent.id}`, on);
+  nativeOrientation(on ? 'landscape' : 'auto');
+  renderRotate();
+};
 
 const QUALITY = {
   eco: { fps: 24, maxw: 1280, kbps: 1500 },
@@ -452,7 +467,8 @@ function onControl(m) {
       S.ice = m.ice || ICE_SERVERS;
       $('sess-name').textContent = m.agent.name;
       updateLockButton();
-      nativeOrientation(m.agent.os === 'windows' || m.agent.os === 'darwin' ? 'landscape' : 'auto');
+      nativeOrientation(wantLandscape() ? 'landscape' : 'auto');
+      renderRotate();
       document.title = `${m.agent.name} — RemoteDesk`;
       const key = `swap:${m.agent.id}`;
       const def = IS_MAC_VIEWER !== (m.agent.os === 'darwin'); // swap by default across OSes
